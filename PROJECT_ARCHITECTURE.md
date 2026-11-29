@@ -4,7 +4,7 @@ LifeLens AI is organized as a local-first search system with a FastAPI backend, 
 
 ## Frontend
 
-The frontend lives in `frontend/` and is built with React, TypeScript, Vite, Tailwind CSS, Framer Motion, Three.js, and React Three Fiber.
+The frontend lives in `frontend/` and is built with React, TypeScript, Vite, Tailwind CSS, and Framer Motion.
 
 Important paths:
 
@@ -12,16 +12,14 @@ Important paths:
 frontend/
 |-- src/
 |   |-- components/
-|   |   |-- MemoryCoreScene.tsx
-|   |   |-- PreviewPanel.tsx
-|   |   |-- ResultCard.tsx
-|   |   |-- SearchBar.tsx
-|   |   `-- SystemStatus.tsx
+|   |   `-- PreviewPanel.tsx
 |   |-- hooks/
 |   |   |-- useBackendStatus.ts
+|   |   |-- useDialogFocus.ts
 |   |   `-- useSearch.ts
 |   |-- pages/
-|   |   `-- Home.tsx
+|   |   |-- Home.tsx
+|   |   `-- dashboard.css
 |   |-- services/
 |   |   `-- api.ts
 |   |-- App.tsx
@@ -34,12 +32,12 @@ frontend/
 
 Frontend responsibilities:
 
-- Render the premium LifeLens AI search interface.
+- Render the dashboard through `main.tsx`, `App.tsx`, and `Home.tsx`.
 - Manage query, threshold, search mode, loading state, and results through `useSearch`.
 - Call the backend search endpoint through `frontend/src/services/api.ts`.
 - Display result cards with match explanations, highlighted keywords, file previews, and scores.
 - Show a right-side preview panel with document/image preview, metadata, file path, and open-file action.
-- Render the lazy-loaded AI Memory Core scene as a visual layer without blocking the core search UI.
+- Browse, upload, and index files from the dashboard.
 
 ## Backend
 
@@ -51,7 +49,10 @@ Important paths:
 app/
 |-- config.py
 |-- dependencies.py
-`-- main.py
+|-- http_policy.py
+|-- local_files.py
+|-- main.py
+`-- uploads.py
 models/
 |-- clusters.py
 |-- file.py
@@ -66,11 +67,10 @@ routes/
 `-- search.py
 services/
 |-- clustering.py
-|-- embedding_service.py
 |-- file_watcher_service.py
 |-- image_embedding.py
 |-- indexing.py
-|-- indexing_service.py
+|-- multilingual.py
 |-- ocr.py
 |-- search_service.py
 |-- text_embedding.py
@@ -88,14 +88,18 @@ Backend responsibilities:
 Primary API endpoints:
 
 ```text
-GET  /api/v1/health
-POST /api/v1/search
-GET  /api/v1/index/status
-GET  /api/v1/files/preview
-GET  /api/v1/clusters
+GET    /api/v1/health
+POST   /api/v1/search
+GET    /api/v1/search/visual
+POST   /api/v1/search/visual/image
+GET    /api/v1/index/status
+POST   /api/v1/index/path
+GET    /api/v1/files
+POST   /api/v1/files/upload
+GET    /api/v1/files/preview
+DELETE /api/v1/files
+GET    /api/v1/clusters
 ```
-
-Compatibility routes also exist for selected endpoints without the `/api/v1` prefix.
 
 ## FAISS
 
@@ -104,14 +108,14 @@ FAISS is used as the local vector database. Generated indexes are stored under:
 ```text
 database/faiss/
 |-- text/
-|   |-- vectors.faiss
-|   `-- vectors_metadata.json
+|   `-- vectors.snapshot.npz
 `-- images/
-    |-- vectors.faiss
-    `-- vectors_metadata.json
+    `-- vectors.snapshot.npz
 ```
 
-These files are runtime artifacts and are ignored by Git.
+The `FAISSVectorDB` in `services/vector_db.py` saves each index and its metadata together in an
+atomic snapshot. It can still read older `vectors.faiss` and `vectors_metadata.json` pairs.
+Generated indexes are ignored by Git.
 
 Metadata stored with each vector includes:
 
@@ -138,9 +142,10 @@ The search pipeline is designed to prioritize accurate results over broad semant
 5. Semantic similarity is computed with Sentence-BERT for text search.
 6. FAISS returns nearest vector candidates.
 7. Ranking combines keyword evidence and semantic similarity depending on mode:
-   - Exact Mode: keyword matching only.
-   - Hybrid Mode: keyword-first ranking with semantic support.
-   - Semantic Mode: embedding similarity for broader discovery.
+   - Exact mode matches literal phrases.
+   - Keyword mode ranks lexical matches.
+   - Hybrid mode combines available lexical, text, and image rankings.
+   - Semantic mode uses embedding similarity.
 8. Threshold filtering removes weak matches in Hybrid and Semantic modes.
 9. Response metadata includes match explanations, matched keywords, scores, and file metadata.
 10. Frontend renders result cards and preview panel details.
@@ -169,7 +174,7 @@ Indexing steps:
    - Extract full text from TXT, Markdown, PDF, or DOCX.
    - Generate Sentence-BERT embedding.
    - Store text vector and metadata in FAISS.
-5. Persist FAISS index files and metadata JSON under `database/faiss/`.
+5. Persist the FAISS index and metadata under `database/faiss/`.
 6. Search API loads the same persisted FAISS files so indexed results are available after restart.
 
 Real-time indexing:

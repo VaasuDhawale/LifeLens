@@ -1,23 +1,28 @@
 # LifeLens AI
 
-LifeLens AI is a local-first, AI-powered personal search engine for finding documents, notes, PDFs, images, screenshots, and files with natural language. It combines keyword-first ranking, OCR, text extraction, CLIP image embeddings, Sentence-BERT text embeddings, and FAISS vector search behind a premium React interface.
+LifeLens AI is a local-first, AI-powered personal search engine for finding documents, notes, PDFs, images, screenshots, and files with natural language. It combines keyword-first ranking, OCR, text extraction, CLIP image embeddings, Sentence-BERT text embeddings, and FAISS vector search in a React dashboard.
 
-## 🎬 Working Demo & Walkthrough
+## Screenshots
 
-<div align="center">
-  <img src="docs/assets/demo_walkthrough.gif" alt="LifeLens AI Working Walkthrough" width="900" />
-  <p><em>Live Walkthrough: Querying local documents, 4 search modes (Hybrid, Keyword, Exact, Semantic), and instant relevance scoring</em></p>
-  <p>
-    <a href="docs/assets/demo_walkthrough.mp4"><strong>▶️ Download HD MP4 Walkthrough Video</strong></a>
-  </p>
-</div>
+The dashboard and searches below use a demo library with sample files.
 
-## 📸 Screenshots
+### Dashboard
 
-<div align="center">
-  <img src="docs/assets/screenshot_home.png" alt="LifeLens AI Dashboard & Memory Core" width="850" />
-  <p><em>LifeLens AI — Intelligent Local Search & 3D Memory Core</em></p>
-</div>
+![LifeLens dashboard with the image library open](docs/assets/dashboard.jpg)
+
+<details>
+<summary>Document search results</summary>
+
+![Exact search for Goa trip across demo documents](docs/assets/search-results.jpg)
+
+</details>
+
+<details>
+<summary>Marathi keyword search in dark mode</summary>
+
+![Marathi search results for गोवा in the LifeLens dashboard](docs/assets/multilingual-search.jpg)
+
+</details>
 
 ## Overview
 
@@ -36,14 +41,14 @@ The project is privacy-focused by design. Files are indexed locally, embeddings 
 - CLIP-based image embeddings for visual search.
 - Sentence-BERT text embeddings for semantic text search.
 - FAISS-backed vector storage with persistent metadata.
-- Exact, Hybrid, and Semantic search modes.
+- Exact, Keyword, Semantic, and Hybrid search modes.
 - Keyword-first ranking to reduce irrelevant semantic matches.
 - Similarity threshold filtering for stricter search control.
 - OCR support for images and PDFs through Tesseract.
 - Full text extraction from PDF, TXT, Markdown, and DOCX files.
 - Real-time file monitoring with Watchdog.
 - Smart grouping for related files and collections.
-- Premium React interface with Framer Motion and React Three Fiber.
+- React dashboard with library filters, sorting, and grid and list views.
 - Right-side preview panel for images, documents, metadata, scores, and match explanations.
 
 ## Architecture
@@ -63,7 +68,7 @@ LifeLens AI
     |-- Search experience
     |-- Result cards
     |-- Preview panel
-    `-- AI Memory Core 3D scene
+    `-- Library and collections
 ```
 
 See [PROJECT_ARCHITECTURE.md](PROJECT_ARCHITECTURE.md) for a deeper technical breakdown.
@@ -93,9 +98,6 @@ See [PROJECT_ARCHITECTURE.md](PROJECT_ARCHITECTURE.md) for a deeper technical br
 - Tailwind CSS
 - Framer Motion
 - Lucide React
-- Three.js
-- React Three Fiber
-- Zustand
 
 ## Installation Guide
 
@@ -250,23 +252,6 @@ Search modes:
 
 See [Project Repair](docs/Project-Repair/FINAL-PROJECT-REPAIR-REPORT.md) for test results, storage compatibility and a separate multilingual model setup.
 
-## Screenshots
-
-Add screenshots before publishing a release:
-
-```text
-docs/screenshots/hero-search.png
-docs/screenshots/results-grid.png
-docs/screenshots/preview-panel.png
-```
-
-Suggested screenshots:
-
-- AI Memory Core search interface.
-- Search results with highlighted matches.
-- Right-side file preview panel.
-- Exact, Hybrid, and Semantic mode controls.
-
 ## Future Improvements
 
 - Add authentication for multi-user deployments.
@@ -275,7 +260,6 @@ Suggested screenshots:
 - Add background indexing queue persistence.
 - Add video frame extraction and video transcript search.
 - Add native file-open integration per operating system.
-- Add automated frontend and backend test suites.
 - Add packaged desktop builds.
 
 ## ⚖️ License, Copyright & Commercial Terms
