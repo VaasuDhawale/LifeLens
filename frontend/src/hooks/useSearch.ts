@@ -19,39 +19,33 @@ type SearchState = {
   setMode: (mode: SearchMode) => void;
   submitSearch: (query?: string) => Promise<void>;
   resetSearch: () => void;
+  refreshSearch: () => Promise<void>;
 };
 
-const MIN_QUERY_LENGTH = 2;
-const MAX_CACHE_ENTRIES = 24;
 const DEFAULT_THRESHOLD = 0.45;
 const DEFAULT_MODE: SearchMode = "hybrid";
 
-export function useSearch(debounceMs = 320): SearchState {
-  const initialParams = useMemo(() => {
-    if (typeof window === "undefined") return { q: "", mode: DEFAULT_MODE, threshold: DEFAULT_THRESHOLD };
-    const params = new URLSearchParams(window.location.search);
-    const q = params.get("q") || "";
-    const m = (params.get("mode") as SearchMode) || DEFAULT_MODE;
-    const t = params.get("threshold") ? parseFloat(params.get("threshold")!) : DEFAULT_THRESHOLD;
-    return { q, mode: m, threshold: t };
-  }, []);
-
-  const [currentQuery, setCurrentQuery] = useState(initialParams.q);
+export function useSearch(debounceMs = 320, fileTypes: string[] = [], enabled = true): SearchState {
+  const [currentQuery, setCurrentQuery] = useState("");
   const debouncedQuery = useDebouncedValue(currentQuery, debounceMs);
-  const [threshold, setThresholdState] = useState(initialParams.threshold);
+  const [threshold, setThresholdState] = useState(DEFAULT_THRESHOLD);
   const debouncedThreshold = useDebouncedValue(threshold, 180);
-  const [mode, setModeState] = useState<SearchMode>(initialParams.mode);
+  const [mode, setModeState] = useState<SearchMode>(DEFAULT_MODE);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
-  const cacheRef = useRef(new Map<string, SearchResult[]>());
+  const completedSearchKeyRef = useRef("");
   const currentQueryRef = useRef("");
   const inFlightSearchKeyRef = useRef("");
-  const lastSearchKeyRef = useRef("");
   const thresholdRef = useRef(DEFAULT_THRESHOLD);
   const modeRef = useRef<SearchMode>(DEFAULT_MODE);
+  const filtersKey = fileTypes.join(",");
+  const filtersRef = useRef(filtersKey);
+  filtersRef.current = filtersKey;
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
 
   const updateCurrentQuery = useCallback((query: string) => {
     currentQueryRef.current = query;
@@ -78,12 +72,19 @@ export function useSearch(debounceMs = 320): SearchState {
     const query = rawQuery.trim();
     const normalizedThreshold = clampThreshold(thresholdValue);
     const effectiveThreshold = modeValue === "exact" ? DEFAULT_THRESHOLD : normalizedThreshold;
-    const cacheKey = buildSearchKey(query, effectiveThreshold, modeValue);
+    const filters = filtersRef.current;
+    const cacheKey = `${buildSearchKey(query, effectiveThreshold, modeValue)}::${filters}`;
+    const isCurrent = () =>
+      enabledRef.current && currentQueryRef.current.trim() === query &&
+      (modeValue === "exact" || sameThreshold(thresholdRef.current, effectiveThreshold)) &&
+      modeRef.current === modeValue && filtersRef.current === filters;
 
-    if (query.length < MIN_QUERY_LENGTH) {
+    if (!isCurrent()) return;
+
+    if (!query) {
       abortRef.current?.abort();
       inFlightSearchKeyRef.current = "";
-      lastSearchKeyRef.current = "";
+      completedSearchKeyRef.current = "";
       setLoading(false);
       setError(null);
       setResults([]);
@@ -91,32 +92,19 @@ export function useSearch(debounceMs = 320): SearchState {
       return;
     }
 
-    if (!force && currentQueryRef.current.trim() !== query) {
-      return;
-    }
-
-    if (!force && cacheRef.current.has(cacheKey)) {
-      abortRef.current?.abort();
-      inFlightSearchKeyRef.current = "";
-      lastSearchKeyRef.current = cacheKey;
-      setResults(cacheRef.current.get(cacheKey) || []);
-      setError(null);
-      setLoading(false);
-      setHasSearched(true);
-      return;
-    }
-
-    if (!force && cacheKey === lastSearchKeyRef.current) {
+    if (cacheKey === inFlightSearchKeyRef.current ||
+        (!force && cacheKey === completedSearchKeyRef.current)) {
       return;
     }
 
     abortRef.current?.abort();
-    lastSearchKeyRef.current = cacheKey;
     inFlightSearchKeyRef.current = cacheKey;
     const controller = new AbortController();
     abortRef.current = controller;
+    completedSearchKeyRef.current = "";
     setLoading(true);
     setError(null);
+    setResults([]);
     setHasSearched(true);
 
     try {
@@ -125,21 +113,20 @@ export function useSearch(debounceMs = 320): SearchState {
         controller.signal,
         effectiveThreshold,
         modeValue,
+        24,
+        filters ? filters.split(",") : [],
       );
-      const isStillCurrent =
-        currentQueryRef.current.trim() === query &&
-        (modeValue === "exact" || sameThreshold(thresholdRef.current, effectiveThreshold)) &&
-        modeRef.current === modeValue;
 
-      if (!controller.signal.aborted && isStillCurrent) {
-        rememberCachedResults(cacheRef.current, cacheKey, response.results);
+      if (!controller.signal.aborted && isCurrent()) {
+        completedSearchKeyRef.current = cacheKey;
         setResults(response.results);
       }
     } catch (searchError) {
-      if (controller.signal.aborted) {
+      if (controller.signal.aborted || !isCurrent()) {
         return;
       }
 
+      completedSearchKeyRef.current = cacheKey;
       setResults([]);
       setError(
         searchError instanceof Error
@@ -155,30 +142,45 @@ export function useSearch(debounceMs = 320): SearchState {
   }, []);
 
   useEffect(() => {
-    runSearch(debouncedQuery, false, debouncedThreshold, mode);
-
-    return () => {
+    if (!enabled) {
       abortRef.current?.abort();
-    };
-  }, [debouncedQuery, debouncedThreshold, mode, runSearch]);
+      inFlightSearchKeyRef.current = "";
+      setLoading(false);
+      return;
+    }
+    void runSearch(debouncedQuery, false, debouncedThreshold, mode);
+  }, [debouncedQuery, debouncedThreshold, enabled, mode, filtersKey, runSearch]);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    inFlightSearchKeyRef.current = "";
+  }, []);
 
   const submitSearch = useCallback(
-    async (query = currentQuery) => {
+    async (query = currentQueryRef.current) => {
       updateCurrentQuery(query);
       await runSearch(query, true, thresholdRef.current, modeRef.current);
     },
-    [currentQuery, runSearch, updateCurrentQuery],
+    [runSearch, updateCurrentQuery],
   );
 
   const resetSearch = useCallback(() => {
     abortRef.current?.abort();
-    lastSearchKeyRef.current = "";
+    inFlightSearchKeyRef.current = "";
+    completedSearchKeyRef.current = "";
     updateCurrentQuery("");
     setResults([]);
     setError(null);
     setLoading(false);
     setHasSearched(false);
   }, [updateCurrentQuery]);
+
+  const refreshSearch = useCallback(async () => {
+    abortRef.current?.abort();
+    inFlightSearchKeyRef.current = "";
+    completedSearchKeyRef.current = "";
+    await runSearch(currentQueryRef.current, true);
+  }, [runSearch]);
 
   const status = useMemo<SearchStatus>(() => {
     if (loading) {
@@ -199,7 +201,7 @@ export function useSearch(debounceMs = 320): SearchState {
   const isTyping = useMemo(() => {
     const current = currentQuery.trim();
     return (
-      current.length >= MIN_QUERY_LENGTH &&
+      current.length > 0 &&
       (current !== debouncedQuery.trim() ||
         (mode !== "exact" && !sameThreshold(threshold, debouncedThreshold)))
     );
@@ -220,11 +222,12 @@ export function useSearch(debounceMs = 320): SearchState {
     setMode: updateMode,
     submitSearch,
     resetSearch,
+    refreshSearch,
   };
 }
 
 function buildSearchKey(query: string, threshold: number, mode: SearchMode) {
-  return `${query.toLowerCase()}::${threshold.toFixed(2)}::${mode}`;
+  return JSON.stringify([query, threshold, mode]);
 }
 
 function clampThreshold(threshold: number) {
@@ -236,24 +239,6 @@ function clampThreshold(threshold: number) {
 
 function sameThreshold(left: number, right: number) {
   return Math.abs(left - right) < 0.0001;
-}
-
-function rememberCachedResults(
-  cache: Map<string, SearchResult[]>,
-  key: string,
-  results: SearchResult[],
-) {
-  cache.delete(key);
-  cache.set(key, results);
-
-  if (cache.size <= MAX_CACHE_ENTRIES) {
-    return;
-  }
-
-  const oldestKey = cache.keys().next().value;
-  if (oldestKey) {
-    cache.delete(oldestKey);
-  }
 }
 
 function useDebouncedValue<TValue>(value: TValue, delayMs: number) {

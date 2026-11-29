@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from app.config import get_settings
+from app.config import get_settings, project_path
 from services.clustering import SimilarityClusteringService
 from services.file_watcher_service import FileWatcherConfig, FileWatcherService
 from services.image_embedding import CLIPImageEmbeddingConfig, CLIPImageEmbeddingService
@@ -29,11 +29,12 @@ def get_indexing_service() -> FileIndexingService:
     settings = get_settings()
     return FileIndexingService(
         config=FileIndexingConfig(
-            index_dir=settings.index_dir,
-            scan_directories=tuple(settings.watch_directories)
+            index_dir=project_path(settings.index_dir),
+            scan_directories=tuple(map(project_path, settings.watch_directories))
             if settings.watch_directories
             else FileIndexingConfig().scan_directories,
             enable_ocr=settings.enable_ocr,
+            max_file_bytes=settings.max_index_file_bytes,
         ),
         image_embedding_service=get_image_embedding_service(),
         text_embedding_service=get_text_embedding_service(),
@@ -51,6 +52,7 @@ def get_image_embedding_service() -> CLIPImageEmbeddingService:
             model_name=settings.clip_model_name,
             pretrained=settings.clip_pretrained,
             device=settings.clip_device,
+            allow_download=settings.clip_allow_download,
         )
     )
 
@@ -62,6 +64,7 @@ def get_text_embedding_service() -> SentenceBERTTextEmbeddingService:
         SentenceBERTTextEmbeddingConfig(
             model_name=settings.sbert_model_name,
             device=settings.sbert_device,
+            allow_download=settings.sbert_allow_download,
             normalize=settings.sbert_normalize,
             batch_size=settings.sbert_batch_size,
             max_chars=settings.sbert_max_chars,
@@ -85,19 +88,29 @@ def get_ocr_service() -> OCRService:
 @lru_cache
 def get_vector_db_service() -> FAISSVectorDB:
     settings = get_settings()
-    return FAISSVectorDB(index_dir=settings.index_dir)
+    return FAISSVectorDB(index_dir=project_path(settings.index_dir))
 
 
 @lru_cache
 def get_text_vector_db_service() -> FAISSVectorDB:
     settings = get_settings()
-    return FAISSVectorDB(index_dir=settings.index_dir / "text")
+    return FAISSVectorDB(
+        index_dir=project_path(settings.index_dir) / "text",
+        model_id=get_text_embedding_service().model_id,
+        legacy_model_id="sbert:sentence-transformers/all-MiniLM-L6-v2",
+        legacy_dimension=384,
+    )
 
 
 @lru_cache
 def get_image_vector_db_service() -> FAISSVectorDB:
     settings = get_settings()
-    return FAISSVectorDB(index_dir=settings.index_dir / "images")
+    return FAISSVectorDB(
+        index_dir=project_path(settings.index_dir) / "images",
+        model_id=get_image_embedding_service().model_id,
+        legacy_model_id="openclip:ViT-B-32:laion2b_s34b_b79k",
+        legacy_dimension=512,
+    )
 
 
 @lru_cache
@@ -112,7 +125,7 @@ def get_clustering_service() -> SimilarityClusteringService:
 def get_file_watcher_service() -> FileWatcherService:
     settings = get_settings()
     watch_directories = (
-        tuple(settings.watch_directories)
+        tuple(map(project_path, settings.watch_directories))
         if settings.watch_directories
         else FileWatcherConfig().watch_directories
     )

@@ -2,15 +2,41 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.dependencies import get_search_service
+from app.main import create_app
 from services.multilingual import (
     detect_script,
     normalize_unicode,
     strip_accents,
     tokenize_unicode_keywords,
 )
+from services.search_service import SearchService
+from services.vector_db import FAISSVectorDB
 
-client = TestClient(app)
+
+@pytest.fixture
+def client(tmp_path):
+    text_db = FAISSVectorDB(tmp_path / "text")
+    image_db = FAISSVectorDB(tmp_path / "images")
+    text_db.add_vector(
+        [1.0, 0.0],
+        tmp_path / "notes.txt",
+        "text",
+        metadata={"searchable_text": "Power BI data visualization notes with ऑक्टोबर exercises."},
+    )
+
+    class QueryEncoder:
+        async def embed_text_async(self, query):
+            return [1.0, 0.0]
+
+    search = SearchService(QueryEncoder(), None, text_db, image_db)
+    application = create_app()
+    application.dependency_overrides[get_search_service] = lambda: search
+    return TestClient(
+        application,
+        base_url="http://127.0.0.1:8000",
+        client=("127.0.0.1", 50000),
+    )
 
 
 def test_unicode_normalization_and_accents():
@@ -70,7 +96,7 @@ def test_script_detection():
     assert detect_script("한국어 문서") == "Hangul"
 
 
-def test_search_modes_api():
+def test_search_modes_api(client):
     # Test EXACT mode
     res_exact = client.post(
         "/api/v1/search",
@@ -100,7 +126,7 @@ def test_search_modes_api():
     assert res_semantic.status_code == 200
 
 
-def test_cross_language_semantic_search():
+def test_cross_language_semantic_search(client):
     # Cross-lingual Spanish -> English search query
     res = client.post(
         "/api/v1/search",
@@ -110,7 +136,7 @@ def test_cross_language_semantic_search():
     assert "results" in res.json()
 
 
-def test_exact_search_no_semantic_leakage():
+def test_exact_search_no_semantic_leakage(client):
     # An obscure non-matching token in exact mode should yield zero results
     res = client.post(
         "/api/v1/search",
