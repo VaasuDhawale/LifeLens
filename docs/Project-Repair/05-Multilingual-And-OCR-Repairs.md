@@ -1,0 +1,11 @@
+# Multilingual and OCR repairs
+
+**Fixed and tested.** Search preserves Unicode text and original-language snippets, normalizes canonical forms to NFC, and segments CJK while retaining combining marks in Indic and Arabic-script text. The tracked tests cover lexical and canonicalization behavior. py3langid 0.4.0 runs locally and correctly identified the 21 representative language samples tested: Marathi, Hindi, English, Bengali, Tamil, Telugu, Gujarati, Kannada, Malayalam, Punjabi, Urdu, Arabic, Japanese, Chinese, Korean, French, German, Spanish, Portuguese, Italian, and Russian. A longer mixed English/French sample reported both languages. Language identification of short or ambiguous text can be unknown.
+
+**Fixed and tested.** A real textual PDF was uploaded, extracted, searched, and previewed. Hindi/Marathi script and French/German accents were exercised in mixed-script text. DOCX extraction and PDF/OCR processing use bounded input and preserve source text. The full end-to-end language matrix is narrower than the language-identification sample set.
+
+**Partially fixed.** OCR is bounded by configured pages, DPI, raster size and time. This machine had no detected Tesseract binary in PATH or the inspected Windows install locations, so scanned OCR quality and the installed language packs could not be verified. The existing OCR setting is eng. Other languages require the appropriate Tesseract data configured through OCR_LANGUAGE. A missing OCR engine leaves searchable text extraction and pixel-based image search available.
+
+The default existing MiniLM text index remains separate from opt-in multilingual E5. BGE-M3 and multilingual E5 base caches on this host were incomplete. A complete multilingual E5 small SafeTensors snapshot was staged separately for local testing. See the testing report for multilingual semantic evidence.
+
+**Fixed and tested.** In the isolated E5 small profile, French, Spanish, German, Hindi, Marathi, Arabic, Chinese and Japanese queries each ranked the labeled English Goa travel document first. A separate textual PDF test recovered original French, Russian and Marathi exact-match snippets. The default existing library is still the legacy-compatible MiniLM profile.

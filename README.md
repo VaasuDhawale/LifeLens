@@ -17,9 +17,6 @@ LifeLens AI is a local-first, AI-powered personal search engine for finding docu
 <div align="center">
   <img src="docs/assets/screenshot_home.png" alt="LifeLens AI Dashboard & Memory Core" width="850" />
   <p><em>LifeLens AI — Intelligent Local Search & 3D Memory Core</em></p>
-  <br />
-  <img src="docs/assets/screenshot_search.png" alt="LifeLens Search Results & Preview Panel" width="850" />
-  <p><em>Multimodal Hybrid Search with Instant Document Preview and Relevance Explanations</em></p>
 </div>
 
 ## Overview
@@ -147,6 +144,8 @@ Copy-Item .env.example .env
 
 Update values only when needed. If Tesseract is not available on `PATH`, set `TESSERACT_CMD` to the absolute path of the executable.
 
+The default text and image models use local cached SafeTensors weights. On a fresh machine, set SBERT_ALLOW_DOWNLOAD and CLIP_ALLOW_DOWNLOAD to true for the first model downloads, then set them to false for offline use.
+
 ### 4. Install frontend dependencies
 
 ```bash
@@ -156,12 +155,32 @@ npm install
 
 ## Usage Instructions
 
+### Start on Windows
+
+Open two PowerShell terminals in the repository root. Start the backend in the first terminal.
+
+```powershell
+.\backend\start.ps1
+```
+
+Start the frontend in the second terminal.
+
+```powershell
+Set-Location -LiteralPath '.\frontend'
+npm.cmd run dev
+```
+
+Open http://127.0.0.1:5173. Vite uses port 5173 and proxies API requests to port 8000. Release either port if another checkout is listening there. The launcher fails on a detected port conflict so each terminal points to the same repository.
+
+Local file indexing is scoped to the configured roots. Set INDEX_ALLOWED_ROOTS in the project .env to allow another folder. The dashboard can upload supported files directly into its managed storage.
+
+
 ### Start the backend
 
 From the repository root:
 
 ```bash
-uvicorn app.main:app --reload
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
 The backend runs at:
@@ -224,9 +243,12 @@ Example payload:
 
 Search modes:
 
-- `exact`: keyword matching only; ignores semantic threshold.
-- `hybrid`: keyword-first ranking with semantic similarity as a support signal.
-- `semantic`: broader embedding-based discovery.
+- `exact` matches Unicode-normalized literal phrases in filenames and content.
+- `keyword` ranks matching terms and uses the threshold for lexical coverage.
+- `semantic` searches normalized document and image vectors with separate scores.
+- `hybrid` combines eligible lexical, text and visual rankings with reciprocal rank fusion.
+
+See [Project Repair](docs/Project-Repair/FINAL-PROJECT-REPAIR-REPORT.md) for test results, storage compatibility and a separate multilingual model setup.
 
 ## Screenshots
 

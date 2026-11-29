@@ -6,10 +6,10 @@ from queue import Empty, Queue
 from threading import Event, Lock, Thread
 from typing import Iterable
 
-from watchdog.events import FileCreatedEvent, FileMovedEvent, FileSystemEventHandler
+from watchdog.events import FileSystemEvent, FileSystemEventHandler, FileMovedEvent
 from watchdog.observers import Observer
 
-from services.indexing import FileIndexingService
+from services.indexing import FileIndexingService, is_link_or_reparse_point
 
 
 @dataclass(frozen=True)
@@ -29,23 +29,31 @@ class FileWatcherConfig:
     stop_timeout_seconds: float = 5.0
 
 
-class _NewFileEventHandler(FileSystemEventHandler):
-    """Queues newly created or moved-in files for indexing."""
+class _FileChangeEventHandler(FileSystemEventHandler):
+    """Queue creations, edits, moves, and deletions for reconciliation."""
 
     def __init__(self, watcher: "FileWatcherService") -> None:
         self.watcher = watcher
 
-    def on_created(self, event: FileCreatedEvent) -> None:
+    def on_created(self, event: FileSystemEvent) -> None:
+        if not event.is_directory:
+            self.watcher.queue_file(event.src_path)
+
+    def on_modified(self, event: FileSystemEvent) -> None:
+        if not event.is_directory:
+            self.watcher.queue_file(event.src_path)
+
+    def on_deleted(self, event: FileSystemEvent) -> None:
         if not event.is_directory:
             self.watcher.queue_file(event.src_path)
 
     def on_moved(self, event: FileMovedEvent) -> None:
         if not event.is_directory:
+            self.watcher.queue_file(event.src_path)
             self.watcher.queue_file(event.dest_path)
 
-
 class FileWatcherService:
-    """Watches local folders and indexes new files as they appear."""
+    """Watch configured local folders for file changes."""
 
     def __init__(
         self,
@@ -56,7 +64,7 @@ class FileWatcherService:
         self.indexing_service = indexing_service
         self.config = config or FileWatcherConfig()
         self.watch_directories = tuple(
-            Path(path).expanduser()
+            Path(path).expanduser().absolute()
             for path in (watch_directories or self.config.watch_directories)
         )
 
@@ -98,7 +106,7 @@ class FileWatcherService:
 
             self._stop_event.clear()
             self._observer = Observer()
-            event_handler = _NewFileEventHandler(self)
+            event_handler = _FileChangeEventHandler(self)
 
             try:
                 for directory in directories:
@@ -154,6 +162,8 @@ class FileWatcherService:
     def queue_file(self, path: str | Path) -> None:
         """Queue a file path for indexing, de-duplicating rapid events."""
         file_path = Path(path).expanduser()
+        if not any(file_path.is_relative_to(directory) for directory in self.watch_directories):
+            return
         with self._queued_paths_lock:
             if file_path in self._queued_paths:
                 return
@@ -167,21 +177,29 @@ class FileWatcherService:
             except Empty:
                 continue
 
+            with self._queued_paths_lock:
+                self._queued_paths.discard(file_path)
             try:
                 if self._wait_until_file_is_ready(file_path):
-                    self.indexing_service.index_file(file_path)
-            except Exception as exc:
-                self._last_error = str(exc)
+                    if not is_link_or_reparse_point(file_path) and self._within_watch_directory(file_path):
+                        if self.indexing_service.index_path(file_path).failed_files:
+                            self._last_error = "A watched file could not be indexed."
+                elif not file_path.exists():
+                    self.indexing_service.remove_path(file_path)
+            except (OSError, RuntimeError):
+                self._last_error = "A watched file change could not be processed."
             finally:
-                with self._queued_paths_lock:
-                    self._queued_paths.discard(file_path)
                 self._queue.task_done()
+
+    def _within_watch_directory(self, path: Path) -> bool:
+        resolved = path.resolve(strict=True)
+        return any(resolved.is_relative_to(directory.resolve()) for directory in self.watch_directories)
 
     def _wait_until_file_is_ready(self, path: Path) -> bool:
         if self.config.settle_seconds > 0:
             time.sleep(self.config.settle_seconds)
 
-        previous_size: int | None = None
+        previous_fingerprint: tuple[int, int] | None = None
         stable_count = 0
 
         while not self._stop_event.is_set():
@@ -189,12 +207,13 @@ class FileWatcherService:
                 if not path.exists() or not path.is_file():
                     return False
 
-                current_size = path.stat().st_size
-                if current_size == previous_size:
+                info = path.stat()
+                fingerprint = (info.st_size, info.st_mtime_ns)
+                if fingerprint == previous_fingerprint:
                     stable_count += 1
                 else:
                     stable_count = 0
-                    previous_size = current_size
+                    previous_fingerprint = fingerprint
 
                 if stable_count >= self.config.stable_checks:
                     return True
@@ -209,5 +228,5 @@ class FileWatcherService:
         return [
             directory
             for directory in self.watch_directories
-            if directory.exists() and directory.is_dir()
+            if not is_link_or_reparse_point(directory) and directory.is_dir()
         ]

@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  Download,
   ExternalLink,
   File,
   FileText,
@@ -12,9 +13,11 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { memo, useEffect, useMemo } from "react";
+import { memo, useMemo } from "react";
 
-import { getPreviewUrl, type SearchResult } from "../services/api.ts";
+import { useDialogFocus } from "../hooks/useDialogFocus.ts";
+
+import { getPreviewUrl, isPreviewableFileType, type SearchResult } from "../services/api.ts";
 
 type PreviewPanelProps = {
   result: SearchResult | null;
@@ -56,20 +59,7 @@ const PREVIEW_CONFIGS: Record<string, PreviewConfig> = {
 };
 
 export const PreviewPanel = memo(function PreviewPanel({ result, onClose }: PreviewPanelProps) {
-  useEffect(() => {
-    if (!result) {
-      return;
-    }
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    }
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, result]);
+  const dialog = useDialogFocus<HTMLElement>(Boolean(result), onClose);
 
   return (
     <AnimatePresence>
@@ -88,6 +78,8 @@ export const PreviewPanel = memo(function PreviewPanel({ result, onClose }: Prev
           <motion.aside
             className="preview-panel fixed bottom-0 right-0 top-auto z-50 flex h-[88vh] w-full flex-col overflow-hidden rounded-t-lg border border-white/10 bg-ink-950/88 shadow-glass backdrop-blur-2xl sm:h-[86vh] sm:max-w-[520px] lg:bottom-4 lg:right-4 lg:top-4 lg:h-auto lg:rounded-lg"
             key={result.id}
+            ref={dialog}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label={`Preview ${result.fileName}`}
@@ -112,6 +104,7 @@ function PreviewHeader({ result, onClose }: { result: SearchResult; onClose: () 
   const config = getPreviewConfig(result.fileType);
   const Icon = config.Icon;
   const openUrl = useMemo(() => getPreviewUrl(result.filePath), [result.filePath]);
+  const canPreview = isPreviewableFileType(result.fileType);
 
   return (
     <div className="flex items-start justify-between gap-3 border-b border-white/10 p-4 sm:p-5">
@@ -136,8 +129,8 @@ function PreviewHeader({ result, onClose }: { result: SearchResult; onClose: () 
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        <motion.a
-          className="hidden min-h-10 items-center gap-2 rounded-lg border border-aura-mint/25 bg-aura-mint/10 px-3 py-2 text-xs font-semibold text-aura-mint transition hover:bg-aura-mint hover:text-ink-950 sm:flex"
+        {canPreview && <motion.a
+          className="flex min-h-10 items-center gap-2 rounded-lg border border-aura-mint/25 bg-aura-mint/10 px-3 py-2 text-xs font-semibold text-aura-mint transition hover:bg-aura-mint hover:text-ink-950"
           href={openUrl}
           target="_blank"
           rel="noreferrer"
@@ -146,12 +139,13 @@ function PreviewHeader({ result, onClose }: { result: SearchResult; onClose: () 
           whileTap={{ scale: 0.98 }}
         >
           <ExternalLink className="size-4" />
-          <span>Open File</span>
-        </motion.a>
+          <span className="hidden sm:inline">Open file</span>
+        </motion.a>}
         <motion.button
           className="grid size-10 place-items-center rounded-lg border border-white/10 bg-white/[0.045] text-zinc-400 transition hover:bg-white/[0.08] hover:text-white"
           type="button"
           aria-label="Close preview panel"
+          data-dialog-initial-focus
           onClick={onClose}
           whileHover={{ y: -1 }}
           whileTap={{ scale: 0.96 }}
@@ -207,7 +201,7 @@ function PreviewSurface({ result }: { result: SearchResult }) {
         </div>
         <h3 className="mt-4 text-sm font-semibold text-white">Preview unavailable</h3>
         <p className="mx-auto mt-2 max-w-xs text-xs leading-5 text-zinc-500">
-          This file type can still be ranked and opened from the local preview endpoint.
+          Download the original to open it on your device.
         </p>
       </div>
     </div>
@@ -216,17 +210,20 @@ function PreviewSurface({ result }: { result: SearchResult }) {
 
 function PanelBody({ result }: { result: SearchResult }) {
   const explanation = result.matchExplanation;
-  const similarity = explanation.semanticSimilarity ?? result.score;
+  const visualScore = readScore(result.metadata.visual_similarity);
+  const similarity = explanation.semanticSimilarity ?? visualScore;
   const finalScore = explanation.finalScore ?? result.score;
   const metadataRows = buildMetadataRows(result);
-  const openUrl = useMemo(() => getPreviewUrl(result.filePath), [result.filePath]);
+  const downloadUrl = useMemo(() => getPreviewUrl(result.filePath, true), [result.filePath]);
 
   return (
     <div className="grid gap-4 p-4 sm:p-5">
-      <div className="grid grid-cols-2 gap-2">
-        <MetricCard icon={Zap} label="Similarity" value={formatPercent(similarity)} />
-        <MetricCard icon={Search} label="Final score" value={formatPercent(finalScore)} />
-      </div>
+      {(similarity !== null || finalScore !== null) && (
+        <div className="grid grid-cols-2 gap-2">
+          {similarity !== null && <MetricCard icon={Zap} label={visualScore !== null && explanation.semanticSimilarity === null ? "Visual similarity" : "Semantic similarity"} value={similarity.toFixed(2)} />}
+          {finalScore !== null && <MetricCard icon={Search} label="Final score" value={finalScore.toFixed(2)} />}
+        </div>
+      )}
 
       <section className="rounded-lg border border-white/10 bg-white/[0.035] p-4">
         <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-white">
@@ -277,15 +274,13 @@ function PanelBody({ result }: { result: SearchResult }) {
 
       <motion.a
         className="flex min-h-12 items-center justify-center gap-2 rounded-lg border border-aura-mint/25 bg-aura-mint px-4 py-3 text-sm font-semibold text-ink-950 shadow-glow transition hover:brightness-110"
-        href={openUrl}
-        target="_blank"
-        rel="noreferrer"
-        aria-label={`Open ${result.fileName}`}
+        href={downloadUrl}
+        aria-label={`Download ${result.fileName}`}
         whileHover={{ y: -1 }}
         whileTap={{ scale: 0.98 }}
       >
-        <ExternalLink className="size-4" />
-        <span>Open File</span>
+        <Download className="size-4" />
+        <span>Download file</span>
       </motion.a>
     </div>
   );
@@ -364,14 +359,6 @@ function getPreviewConfig(fileType: string) {
   return PREVIEW_CONFIGS[fileType] || PREVIEW_CONFIGS.file;
 }
 
-function clampScore(value: number | null | undefined) {
-  if (typeof value !== "number" || Number.isNaN(value)) {
-    return null;
-  }
-  return Math.min(Math.max(value, 0), 1);
-}
-
-function formatPercent(value: number | null | undefined) {
-  const score = clampScore(value);
-  return score === null ? "--" : `${Math.round(score * 100)}%`;
+function readScore(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }

@@ -1,10 +1,14 @@
+from __future__ import annotations
+
 import asyncio
 from dataclasses import dataclass
 from threading import Lock
-from typing import Sequence
+from typing import TYPE_CHECKING, Sequence
 
 import numpy as np
-from sentence_transformers import SentenceTransformer
+
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
 
 
 class TextEmbeddingError(RuntimeError):
@@ -20,6 +24,7 @@ class SentenceBERTTextEmbeddingConfig:
     normalize: bool = True
     batch_size: int = 32
     max_chars: int = 8_000
+    allow_download: bool = False
 
 
 class SentenceBERTTextEmbeddingService:
@@ -34,6 +39,15 @@ class SentenceBERTTextEmbeddingService:
         self._model: SentenceTransformer | None = None
         self._load_lock = Lock()
 
+    @property
+    def model_id(self) -> str:
+        prompt_version = ":query-passage" if self._uses_e5_prompts else ""
+        return f"sbert:{self.config.model_name}{prompt_version}"
+
+    @property
+    def _uses_e5_prompts(self) -> bool:
+        return "multilingual-e5-" in self.config.model_name.lower()
+
     def embed_text(self, text: str) -> list[float]:
         """Convert a single text query into a semantic embedding vector."""
         validated_text = self._validate_text(text)
@@ -41,7 +55,7 @@ class SentenceBERTTextEmbeddingService:
 
         try:
             embedding = model.encode(
-                validated_text,
+                f"query: {validated_text}" if self._uses_e5_prompts else validated_text,
                 convert_to_numpy=True,
                 normalize_embeddings=self.config.normalize,
                 show_progress_bar=False,
@@ -61,7 +75,7 @@ class SentenceBERTTextEmbeddingService:
 
         try:
             embeddings = model.encode(
-                validated_texts,
+                [f"passage: {text}" for text in validated_texts] if self._uses_e5_prompts else validated_texts,
                 batch_size=self.config.batch_size,
                 convert_to_numpy=True,
                 normalize_embeddings=self.config.normalize,
@@ -84,20 +98,18 @@ class SentenceBERTTextEmbeddingService:
         if self._model is None:
             with self._load_lock:
                 if self._model is None:
-                    import os
-                    os.environ.setdefault("HF_HUB_OFFLINE", "1")
-                    os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
                     try:
+                        from sentence_transformers import SentenceTransformer
+
                         self._model = SentenceTransformer(
                             self.config.model_name,
                             device=self.config.device,
-                            local_files_only=True,
+                            local_files_only=not self.config.allow_download,
+                            trust_remote_code=False,
+                            model_kwargs={"use_safetensors": True},
                         )
-                    except Exception:
-                        self._model = SentenceTransformer(
-                            self.config.model_name,
-                            device=self.config.device,
-                        )
+                    except Exception as exc:
+                        raise TextEmbeddingError("The configured text model could not be loaded.") from exc
 
         assert self._model is not None
         return self._model

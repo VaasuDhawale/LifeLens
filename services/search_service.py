@@ -1,5 +1,5 @@
 import asyncio
-import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
@@ -7,31 +7,24 @@ from typing import Iterable
 import regex
 
 from models.search import SearchMode, SearchRequest, SearchResponse, SearchResult
-from services.image_embedding import CLIPImageEmbeddingService
+from services.image_embedding import CLIPImageEmbeddingService, ImageEmbeddingError
 from services.multilingual import (
-    UNICODE_WORD_PATTERN,
+    UNSPACED_SCRIPT,
+    WORD_CHARACTER,
     normalize_unicode,
-    strip_accents,
     tokenize_unicode_keywords,
 )
-from services.text_embedding import SentenceBERTTextEmbeddingService
-from services.vector_db import FAISSVectorDB
+from services.text_embedding import SentenceBERTTextEmbeddingService, TextEmbeddingError
+from services.vector_db import FAISSVectorDB, VectorDBError, file_path_key
 
 
-TEXT_FILE_TYPES = {"text", "pdf", "docx", "document", "image"}
-IMAGE_FILE_TYPES = {"image"}
-WORD_PATTERN = UNICODE_WORD_PATTERN
-HYBRID_KEYWORD_WEIGHT = 0.70
-HYBRID_SEMANTIC_WEIGHT = 0.30
-SEMANTIC_KEYWORD_WEIGHT = 0.35
-SEMANTIC_SIMILARITY_WEIGHT = 0.65
-SEMANTIC_ONLY_PENALTY = 0.35
-
-
-@dataclass(frozen=True)
-class SearchBackendResult:
-    kind: str
-    matches: list[dict]
+DOCUMENT_FILE_TYPES = {"text", "pdf", "docx", "document"}
+VISUAL_TEXT_SIMILARITY_THRESHOLD = 0.25
+VISUAL_RELEVANCE_SCALE = 0.45 / VISUAL_TEXT_SIMILARITY_THRESHOLD
+TEXT_SIMILARITY_FLOOR = 0.25
+VISUAL_SIMILARITY_FLOOR = 0.15
+RRF_RANK_OFFSET = 20
+RETRIEVAL_ERRORS = (TextEmbeddingError, ImageEmbeddingError, VectorDBError)
 
 
 @dataclass
@@ -42,14 +35,14 @@ class RankedCandidate:
     metadata: dict
     keyword_score: float = 0.0
     semantic_similarity: float = 0.0
-    final_score: float = 0.0
+    visual_similarity: float = 0.0
     occurrence_count: int = 0
     snippet: str | None = None
     matched_keywords: set[str] = field(default_factory=set)
     filename_match: bool = False
     content_match: bool = False
-    match_sources: set[str] = field(default_factory=set)
-    vector_ids: list[int] = field(default_factory=list)
+    ranks: dict[str, int] = field(default_factory=dict)
+    vector_ids: set[int] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -63,7 +56,7 @@ class KeywordEvidence:
 
 
 class SearchService:
-    """Coordinates keyword-first natural-language search across indexed files."""
+    """Retrieve local files using literal, lexical, document, and visual evidence."""
 
     def __init__(
         self,
@@ -81,472 +74,322 @@ class SearchService:
         query = normalize_unicode(request.query.strip())
         if not query:
             return SearchResponse(query=query, results=[], count=0)
+
         requested_types = {file_type.lower() for file_type in request.file_types}
-        query_terms = tokenize_keywords(query)
+        candidates: dict[str, RankedCandidate] = {}
+        warnings: list[str] = []
+        if request.mode != SearchMode.SEMANTIC:
+            candidates, warnings = await asyncio.to_thread(
+                self._keyword_candidates, query, requested_types, request.mode
+            )
 
-        keyword_candidates = self._keyword_candidates(
-            query=query,
-            query_terms=query_terms,
-            requested_types=requested_types,
-            mode=request.mode,
-        )
-
-        backend_results: list[SearchBackendResult] = []
-        if request.mode not in {SearchMode.EXACT, SearchMode.KEYWORD}:
-            semantic_limit = min(max(request.limit * 8, 50), 200)
+        if request.mode in {SearchMode.HYBRID, SearchMode.SEMANTIC}:
+            pool_size = min(max(request.limit * 4, 30), 200)
             tasks = []
-            if self._should_search_text(requested_types):
-                tasks.append(self._search_text(query, semantic_limit, requested_types))
-            if self._should_search_images(requested_types):
-                tasks.append(self._search_images(query, semantic_limit))
-            if tasks:
-                backend_results = list(await asyncio.gather(*tasks))
+            if not requested_types or requested_types - {"video", "other"}:
+                tasks.append(("text", self._search_text(query, pool_size, requested_types)))
+            if not requested_types or "image" in requested_types:
+                tasks.append(("image", self._search_images(query, pool_size)))
 
-        ranked_results = self._rank_results(
-            keyword_candidates=keyword_candidates,
-            backend_results=backend_results,
-            query_terms=query_terms,
-            mode=request.mode,
-            threshold=request.threshold,
-            limit=request.limit,
-        )
+            results = await asyncio.gather(*(task for _, task in tasks), return_exceptions=True)
+            for (source, _), matches in zip(tasks, results):
+                if isinstance(matches, RETRIEVAL_ERRORS):
+                    warning = "Document semantic search is unavailable." if source == "text" else "Visual search is unavailable."
+                    warnings.append(warning)
+                elif isinstance(matches, BaseException):
+                    raise matches
+                else:
+                    self._add_vector_candidates(candidates, source, matches)
 
-        return SearchResponse(
-            query=query,
-            results=ranked_results,
-            count=len(ranked_results),
-        )
+        results = self._rank_results(candidates.values(), request.mode, request.threshold, request.limit)
+        return SearchResponse(query=query, results=results, count=len(results), warnings=list(dict.fromkeys(warnings)))
 
-    async def _search_text(
-        self,
-        query: str,
-        limit: int,
-        requested_types: set[str],
-    ) -> SearchBackendResult:
-        try:
-            self.text_vector_db.reload()
-        except Exception:
-            return SearchBackendResult(kind="text", matches=[])
+    async def _search_text(self, query: str, limit: int, requested_types: set[str]) -> list[dict]:
+        await asyncio.to_thread(self.text_vector_db.reload)
         if self.text_vector_db.total_vectors == 0:
-            return SearchBackendResult(kind="text", matches=[])
+            return []
 
-        normalized_types = self._normalize_text_filters(requested_types)
-        file_type_filter = next(iter(normalized_types)) if len(normalized_types) == 1 else None
+        filters = set(requested_types)
+        if "document" in filters:
+            filters.update(DOCUMENT_FILE_TYPES)
         query_vector = await self.text_embedding_service.embed_text_async(query)
-        text_matches = await asyncio.to_thread(
+        return await asyncio.to_thread(
             self.text_vector_db.search_vector,
             query_vector,
             limit,
-            file_type_filter,
+            filters or None,
+            unique_files=True,
         )
 
-        if normalized_types and file_type_filter is None:
-            text_matches = [
-                match
-                for match in text_matches
-                if match["file_type"] in normalized_types
-            ]
-
-        return SearchBackendResult(kind="text", matches=text_matches)
-
-    async def _search_images(self, query: str, limit: int) -> SearchBackendResult:
-        try:
-            self.image_vector_db.reload()
-        except Exception:
-            return SearchBackendResult(kind="image", matches=[])
+    async def _search_images(self, query: str, limit: int) -> list[dict]:
+        await asyncio.to_thread(self.image_vector_db.reload)
         if self.image_vector_db.total_vectors == 0:
-            return SearchBackendResult(kind="image", matches=[])
-
+            return []
         query_vector = await self.image_embedding_service.embed_text_async(query)
-        image_matches = await asyncio.to_thread(
+        return await self._search_image_vectors(query_vector, limit)
+
+    async def _search_image_vectors(self, query_vector: list[float], limit: int) -> list[dict]:
+        return await asyncio.to_thread(
             self.image_vector_db.search_vector,
             query_vector,
             limit,
             "image",
+            unique_files=True,
         )
-        return SearchBackendResult(kind="image", matches=image_matches)
+
+    async def search_visual_text(self, query: str, limit: int, threshold: float) -> SearchResponse:
+        query = normalize_unicode(query.strip())
+        if not query:
+            raise ValueError("Enter a description to search image content.")
+        return self._visual_response(query, await self._search_images(query, limit), threshold)
+
+    async def search_visual_image(self, path: Path, limit: int, threshold: float) -> SearchResponse:
+        await asyncio.to_thread(self.image_vector_db.reload)
+        query_vector = await self.image_embedding_service.embed_image_async(path)
+        matches = await self._search_image_vectors(query_vector, limit)
+        return self._visual_response("Similar images", matches, threshold)
+
+    @staticmethod
+    def _visual_response(query: str, matches: list[dict], threshold: float) -> SearchResponse:
+        results = [
+            SearchResult(
+                path=Path(match["file_path"]),
+                title=match["file_name"],
+                score=clamp_score(match["score"]),
+                metadata={"file_type": "image", "visual_similarity": match["score"]},
+            )
+            for match in matches
+            if match["score"] >= threshold
+        ]
+        return SearchResponse(query=query, results=results, count=len(results))
 
     def _keyword_candidates(
-        self,
-        query: str,
-        query_terms: list[str],
-        requested_types: set[str],
-        mode: SearchMode = SearchMode.HYBRID,
-    ) -> dict[str, RankedCandidate]:
+        self, query: str, requested_types: set[str], mode: SearchMode,
+    ) -> tuple[dict[str, RankedCandidate], list[str]]:
         candidates: dict[str, RankedCandidate] = {}
-        if not query_terms:
-            return candidates
+        query_terms = set(tokenize_unicode_keywords(query))
+        if not query_terms and mode != SearchMode.EXACT:
+            return candidates, []
 
-        for record in self._iter_metadata_records(requested_types):
-            path = str(record["file_path"])
-            metadata = dict(record.get("metadata", {}))
-            evidence = keyword_evidence(
-                query=query,
-                query_terms=query_terms,
-                file_name=str(record["file_name"]),
-                file_path=path,
-                metadata=metadata,
-                mode=mode,
-            )
-            if evidence.score <= 0:
+        literal = literal_pattern(query)
+        warnings: list[str] = []
+        stores = [("Document", self.text_vector_db)]
+        if not requested_types or "image" in requested_types:
+            stores.append(("Image", self.image_vector_db))
+
+        for label, database in stores:
+            try:
+                database.reload()
+            except VectorDBError:
+                warnings.append(f"{label} index is unavailable.")
                 continue
-
-            candidate = candidates.get(path)
-            if candidate is None:
-                candidate = RankedCandidate(
-                    path=path,
-                    file_name=str(record["file_name"]),
-                    file_type=str(record["file_type"]),
-                    metadata={
-                        **metadata,
-                        "file_type": record["file_type"],
-                    },
-                    snippet=evidence.snippet,
-                )
-                candidates[path] = candidate
-
-            candidate.keyword_score = max(candidate.keyword_score, evidence.score)
-            candidate.occurrence_count += evidence.occurrence_count
-            candidate.matched_keywords.update(evidence.matched_keywords)
-            candidate.filename_match = candidate.filename_match or evidence.filename_match
-            candidate.content_match = candidate.content_match or evidence.content_match
-            candidate.snippet = candidate.snippet or evidence.snippet
-
-        return candidates
-
-    def _iter_metadata_records(self, requested_types: set[str]) -> Iterable[dict]:
-        try:
-            self.text_vector_db.reload()
-        except Exception:
-            pass
-        try:
-            self.image_vector_db.reload()
-        except Exception:
-            pass
-
-        seen_records: set[tuple[str, str, int]] = set()
-        for record in [
-            *self.text_vector_db.list_metadata(),
-            *self.image_vector_db.list_metadata(),
-        ]:
-            file_type = str(record["file_type"])
-            if not self._is_requested_type(file_type, requested_types):
-                continue
-
-            record_key = (str(record["file_path"]), file_type, int(record["id"]))
-            if record_key in seen_records:
-                continue
-            seen_records.add(record_key)
-            yield record
-
-    def _rank_results(
-        self,
-        keyword_candidates: dict[str, RankedCandidate],
-        backend_results: Iterable[SearchBackendResult],
-        query_terms: list[str],
-        mode: SearchMode,
-        threshold: float,
-        limit: int,
-    ) -> list[SearchResult]:
-        candidates = dict(keyword_candidates)
-
-        for backend_result in backend_results:
-            for match in backend_result.matches:
-                path = str(match["file_path"])
-                # BUG FIX: passing empty set always returns True, making
-                # this check a no-op.  Removed the dead filter so all
-                # semantic results are merged into ranking as intended.
-
-
-                metadata = {
-                    **match.get("metadata", {}),
-                    "file_type": match["file_type"],
-                }
-                candidate = candidates.get(path)
-                if candidate is None:
-                    candidate = RankedCandidate(
-                        path=path,
-                        file_name=str(match["file_name"]),
-                        file_type=str(match["file_type"]),
-                        metadata=metadata,
-                    )
-                    candidates[path] = candidate
-
-                semantic_score = clamp_score(float(match["score"]))
-                candidate.semantic_similarity = max(
-                    candidate.semantic_similarity,
-                    semantic_score,
-                )
-                candidate.match_sources.add(backend_result.kind)
-                if int(match["id"]) not in candidate.vector_ids:
-                    candidate.vector_ids.append(int(match["id"]))
-                candidate.metadata = {
-                    **candidate.metadata,
-                    **metadata,
-                    "file_type": candidate.file_type,
-                }
-
-        ranked: list[SearchResult] = []
-        for candidate in candidates.values():
-            final_score = combined_score(candidate, mode)
-            if mode == SearchMode.EXACT and candidate.keyword_score <= 0:
-                continue
-            if mode == SearchMode.KEYWORD and candidate.keyword_score <= 0:
-                continue
-            if mode == SearchMode.HYBRID:
-                # In HYBRID, candidates can come from exact/keyword match OR strong semantic match
-                if candidate.keyword_score <= 0 and candidate.semantic_similarity < threshold:
+            for record in database.list_metadata():
+                file_type = str(record["file_type"])
+                if not is_requested_type(file_type, requested_types):
                     continue
-            if mode not in {SearchMode.EXACT, SearchMode.KEYWORD} and final_score < threshold:
-                continue
-            if not query_terms and candidate.keyword_score <= 0:
+                metadata = record.get("metadata", {})
+                if metadata.get("chunk_number", 0):
+                    continue
+                evidence = keyword_evidence(literal, query_terms, str(record["file_name"]), metadata, mode)
+                if evidence.score <= 0:
+                    continue
+
+                key = file_path_key(record["file_path"])
+                if key not in candidates:
+                    candidates[key] = candidate_from_record(record)
+                candidate = candidates[key]
+                if evidence.score > candidate.keyword_score:
+                    candidate.snippet = evidence.snippet
+                candidate.keyword_score = max(candidate.keyword_score, evidence.score)
+                candidate.occurrence_count = max(candidate.occurrence_count, evidence.occurrence_count)
+                candidate.matched_keywords.update(evidence.matched_keywords)
+                candidate.filename_match |= evidence.filename_match
+                candidate.content_match |= evidence.content_match
+
+        ordered = sorted(
+            candidates.values(),
+            key=lambda item: (-item.keyword_score, -item.occurrence_count, item.file_name.casefold()),
+        )
+        for rank, candidate in enumerate(ordered, start=1):
+            candidate.ranks["keyword"] = rank
+        return candidates, warnings
+
+    @staticmethod
+    def _add_vector_candidates(candidates: dict[str, RankedCandidate], source: str, matches: list[dict]) -> None:
+        floor = VISUAL_SIMILARITY_FLOOR if source == "image" else TEXT_SIMILARITY_FLOOR
+        rank = 0
+        for match in matches:
+            similarity = clamp_score(match["score"])
+            if similarity < floor:
                 continue
 
-            candidate.final_score = final_score
+            key = file_path_key(match["file_path"])
+            if key not in candidates:
+                candidates[key] = candidate_from_record(match)
+            candidate = candidates[key]
+            if source in candidate.ranks:
+                continue
+            rank += 1
+            candidate.ranks[source] = rank
+            candidate.vector_ids.add(match["id"])
+            if source == "image":
+                candidate.visual_similarity = similarity
+            else:
+                candidate.semantic_similarity = similarity
+                if candidate.snippet is None:
+                    metadata = match.get("metadata", {})
+                    candidate.snippet = preview_text(str(metadata.get("chunk_text") or extract_searchable_text(metadata)))
+
+    @staticmethod
+    def _rank_results(
+        candidates: Iterable[RankedCandidate], mode: SearchMode, threshold: float, limit: int
+    ) -> list[SearchResult]:
+        ranked = []
+        for candidate in candidates:
+            visual_strength = clamp_score(candidate.visual_similarity * VISUAL_RELEVANCE_SCALE)
+            score = max(candidate.keyword_score, candidate.semantic_similarity, visual_strength)
+            if not score or score < threshold:
+                continue
+            if mode in {SearchMode.HYBRID, SearchMode.SEMANTIC}:
+                ranking_score = sum(
+                    (1.2 if source == "keyword" else 1.0) / (RRF_RANK_OFFSET + rank)
+                    for source, rank in candidate.ranks.items()
+                )
+            else:
+                ranking_score = score
+
             explanation = {
                 "matched_keywords": sorted(candidate.matched_keywords),
                 "filename_match": candidate.filename_match,
                 "content_match": candidate.content_match,
                 "keyword_score": round(candidate.keyword_score, 4),
                 "semantic_similarity": round(candidate.semantic_similarity, 4),
-                "final_score": round(candidate.final_score, 4),
+                "final_score": round(score, 4),
                 "occurrence_count": candidate.occurrence_count,
                 "search_mode": mode.value,
             }
-            metadata = sanitize_response_metadata({
-                **candidate.metadata,
-                **explanation,
-                "search_backend": "keyword" if not candidate.match_sources else "hybrid",
-                "match_sources": sorted(candidate.match_sources | {"keyword"})
-                if candidate.keyword_score > 0
-                else sorted(candidate.match_sources),
-                "vector_ids": candidate.vector_ids,
-                "match_explanation": explanation,
-            })
-
-            ranked.append(
-                SearchResult(
-                    path=Path(candidate.path),
-                    score=final_score,
-                    title=candidate.file_name,
-                    snippet=candidate.snippet,
-                    metadata=metadata,
-                )
+            if "image" in candidate.ranks:
+                explanation["visual_similarity"] = round(candidate.visual_similarity, 4)
+            metadata = {
+                key: candidate.metadata[key]
+                for key in ("content_source", "primary_script", "scripts", "is_multilingual", "language", "languages")
+                if key in candidate.metadata
+            }
+            metadata.update(
+                explanation,
+                file_type=candidate.file_type,
+                match_sources=sorted(candidate.ranks),
+                match_explanation=explanation,
+                vector_ids=sorted(candidate.vector_ids),
+                search_backend="hybrid" if len(candidate.ranks) > 1 else next(iter(candidate.ranks)),
             )
+            result = SearchResult(
+                path=Path(candidate.path),
+                title=candidate.file_name,
+                snippet=candidate.snippet,
+                score=score,
+                metadata=metadata,
+            )
+            ranked.append((ranking_score, candidate.occurrence_count, candidate.file_name.casefold(), result))
 
-        return sorted(
-            ranked,
-            key=lambda result: sort_key(result, mode),
-            reverse=True,
-        )[:limit]
-
-    @staticmethod
-    def _should_search_text(requested_types: set[str]) -> bool:
-        return not requested_types or bool(requested_types & TEXT_FILE_TYPES)
-
-    @staticmethod
-    def _should_search_images(requested_types: set[str]) -> bool:
-        return not requested_types or bool(requested_types & IMAGE_FILE_TYPES)
-
-    @staticmethod
-    def _normalize_text_filters(requested_types: set[str]) -> set[str]:
-        if not requested_types:
-            return set()
-
-        normalized = set()
-        if "text" in requested_types:
-            normalized.add("text")
-        if "pdf" in requested_types or "document" in requested_types:
-            normalized.add("pdf")
-        if "docx" in requested_types or "document" in requested_types:
-            normalized.add("docx")
-        if "image" in requested_types:
-            normalized.add("image")
-        return normalized
-
-    @staticmethod
-    def _is_requested_type(file_type: str, requested_types: set[str]) -> bool:
-        if not requested_types:
-            return True
-        if file_type in requested_types:
-            return True
-        if file_type == "pdf" and "document" in requested_types:
-            return True
-        if file_type == "docx" and "document" in requested_types:
-            return True
-        if file_type == "text" and "document" in requested_types:
-            return True
-        return False
+        ranked.sort(key=lambda item: (-item[0], -item[1], item[2]))
+        return [item[3] for item in ranked[:limit]]
 
 
-def combined_score(candidate: RankedCandidate, mode: SearchMode) -> float:
-    keyword_score = clamp_score(candidate.keyword_score)
-    semantic_score = clamp_score(candidate.semantic_similarity)
+def candidate_from_record(record: dict) -> RankedCandidate:
+    return RankedCandidate(
+        path=str(record["file_path"]),
+        file_name=str(record["file_name"]),
+        file_type=str(record["file_type"]),
+        metadata=dict(record.get("metadata", {})),
+    )
 
-    if mode in {SearchMode.EXACT, SearchMode.KEYWORD}:
-        return keyword_score
-    if mode == SearchMode.SEMANTIC:
-        if keyword_score <= 0:
-            return semantic_score * SEMANTIC_ONLY_PENALTY
-        return (
-            SEMANTIC_KEYWORD_WEIGHT * keyword_score
-            + SEMANTIC_SIMILARITY_WEIGHT * semantic_score
-        )
-    return HYBRID_KEYWORD_WEIGHT * keyword_score + HYBRID_SEMANTIC_WEIGHT * semantic_score
+
+def is_requested_type(file_type: str, requested_types: set[str]) -> bool:
+    return (
+        not requested_types
+        or file_type in requested_types
+        or ("document" in requested_types and file_type in DOCUMENT_FILE_TYPES)
+        or ("other" in requested_types and file_type not in DOCUMENT_FILE_TYPES | {"image", "video"})
+    )
+
+
+def literal_pattern(text: str) -> regex.Pattern:
+    """Match a contiguous NFC phrase with whole-word edges in spaced scripts."""
+    literal = r"\s+".join(regex.escape(part) for part in regex.split(r"\s+", text))
+    left_edge = regex.fullmatch(WORD_CHARACTER, text[0]) and not regex.fullmatch(UNSPACED_SCRIPT, text[0])
+    right_edge = regex.fullmatch(WORD_CHARACTER, text[-1]) and not regex.fullmatch(UNSPACED_SCRIPT, text[-1])
+    if left_edge:
+        literal = rf"(?<!{WORD_CHARACTER}){literal}"
+    if right_edge:
+        literal = rf"{literal}(?!{WORD_CHARACTER})"
+    return regex.compile(literal, regex.IGNORECASE | regex.FULLCASE)
 
 
 def keyword_evidence(
-    query: str,
-    query_terms: list[str],
-    file_name: str,
-    file_path: str,
-    metadata: dict,
-    mode: SearchMode = SearchMode.HYBRID,
+    literal: regex.Pattern, query_terms: set[str], name: str, metadata: dict, mode: SearchMode,
 ) -> KeywordEvidence:
-    filename_text = f"{file_name} {Path(file_path).stem}"
-    content_text = extract_searchable_text(metadata)
-    query_term_set = set(query_terms)
-    filename_lower = filename_text.lower()
-    content_lower = content_text.lower()
-    legacy_content_terms = [str(term).lower() for term in metadata.get("content_terms") or []]
-
-    filename_matches: set[str] = set()
-    content_matches: set[str] = set()
-    filename_occurrences = 0
-    content_occurrences = 0
-    for term in query_term_set:
-        filename_count = count_substring_occurrences(filename_lower, term)
-        content_count = count_substring_occurrences(content_lower, term)
-        if content_count == 0 and legacy_content_terms:
-            content_count = sum(
-                1
-                for legacy_term in legacy_content_terms
-                if term in legacy_term or legacy_term in term
-            )
-        if filename_count:
-            filename_matches.add(term)
-            filename_occurrences += filename_count
-        if content_count:
-            content_matches.add(term)
-            content_occurrences += content_count
-
-    matched_keywords = filename_matches | content_matches
-
-    # In EXACT mode, strict match requires ALL query terms or full phrase match
-    if mode == SearchMode.EXACT and len(matched_keywords) < len(query_term_set):
-        norm_q = " ".join(query_terms)
-        if norm_q not in filename_lower and norm_q not in content_lower:
-            return KeywordEvidence(
-                score=0.0,
-                occurrence_count=0,
-                matched_keywords=set(),
-                filename_match=False,
-                content_match=False,
-                snippet=None,
-            )
-
-    if not matched_keywords:
+    filename = normalize_unicode(name)
+    content = normalize_unicode(extract_searchable_text(metadata))
+    filename_hits = list(literal.finditer(filename))
+    content_hits = list(literal.finditer(content))
+    if mode == SearchMode.EXACT:
         return KeywordEvidence(
-            score=0.0,
-            occurrence_count=0,
-            matched_keywords=set(),
-            filename_match=False,
-            content_match=False,
-            snippet=None,
+            score=float(bool(filename_hits or content_hits)),
+            occurrence_count=len(filename_hits) + len(content_hits),
+            matched_keywords=query_terms if filename_hits or content_hits else set(),
+            filename_match=bool(filename_hits),
+            content_match=bool(content_hits),
+            snippet=preview_text(content, content_hits[0].start()) if content_hits else None,
         )
 
-    filename_coverage = len(filename_matches) / len(query_term_set)
-    content_coverage = len(content_matches) / len(query_term_set)
-    total_coverage = len(matched_keywords) / len(query_term_set)
-    phrase_bonus = phrase_match_bonus(query, filename_text, content_text)
-    occurrence_count = filename_occurrences + content_occurrences
-    occurrence_bonus = min(0.25, occurrence_count / 20)
-    keyword_score = min(
-        1.0,
-        total_coverage
-        + (0.15 * filename_coverage)
-        + (0.08 * content_coverage)
-        + phrase_bonus
-        + occurrence_bonus,
+    filename_counts = Counter(tokenize_unicode_keywords(filename))
+    content_counts = Counter(tokenize_unicode_keywords(content))
+    for term in query_terms:
+        if len(term) == 1 and regex.fullmatch(UNSPACED_SCRIPT, term):
+            term_pattern = literal_pattern(term)
+            filename_counts[term] = len(term_pattern.findall(filename))
+            content_counts[term] = len(term_pattern.findall(content))
+    if not content:
+        content_counts.update(tokenize_unicode_keywords(" ".join(str(term) for term in metadata.get("content_terms") or [])))
+
+    filename_terms = {term for term in query_terms if filename_counts[term] > 0}
+    content_terms = {term for term in query_terms if content_counts[term] > 0}
+    matched = filename_terms | content_terms
+    if not matched:
+        return KeywordEvidence(0.0, 0, set(), False, False, None)
+
+    count = sum(filename_counts[term] + content_counts[term] for term in matched)
+    score = (
+        0.75 * len(matched) / len(query_terms)
+        + 0.12 * len(filename_terms) / len(query_terms)
+        + 0.08 * bool(filename_hits or content_hits)
+        + 0.05 * min(count / len(query_terms) / 4, 1.0)
     )
-
-    return KeywordEvidence(
-        score=keyword_score,
-        occurrence_count=occurrence_count,
-        matched_keywords=matched_keywords,
-        filename_match=bool(filename_matches),
-        content_match=bool(content_matches),
-        snippet=build_snippet(content_text, matched_keywords),
-    )
-
-
-def tokenize_keywords(text: str) -> list[str]:
-    return tokenize_unicode_keywords(text)
-
-
-def count_substring_occurrences(text: str, term: str) -> int:
-    """Count partial, case-normalized keyword hits, preserving Unicode."""
-    if not text or not term:
-        return 0
-    return len(regex.findall(regex.escape(term.lower()), text, regex.IGNORECASE))
+    position = content_hits[0].start() if content_hits else first_term_position(content, content_terms)
+    return KeywordEvidence(score, count, matched, bool(filename_terms), bool(content_terms), preview_text(content, position))
 
 
 def extract_searchable_text(metadata: dict) -> str:
-    text_values = [
-        metadata.get("searchable_text", ""),
-        metadata.get("text_preview", ""),
-        metadata.get("ocr_text", ""),
-    ]
-    return "\n".join(str(value) for value in text_values if value)
+    return str(
+        metadata.get("searchable_text") or metadata.get("chunk_text")
+        or metadata.get("ocr_text") or metadata.get("text_preview") or ""
+    )
 
 
-def phrase_match_bonus(query: str, filename_text: str, content_text: str) -> float:
-    normalized_query = " ".join(tokenize_keywords(query))
-    if not normalized_query:
-        return 0.0
-
-    normalized_filename = " ".join(tokenize_keywords(filename_text))
-    normalized_content = " ".join(tokenize_keywords(content_text))
-    bonus = 0.0
-    if normalized_query in normalized_filename:
-        bonus += 0.15
-    if normalized_query in normalized_content:
-        bonus += 0.10
-    return min(bonus, 0.2)
+def first_term_position(text: str, terms: set[str]) -> int | None:
+    matches = (literal_pattern(term).search(text) for term in terms)
+    return min((match.start() for match in matches if match is not None), default=None)
 
 
-def build_snippet(content_text: str, matched_keywords: set[str]) -> str | None:
-    if not content_text or not matched_keywords:
+def preview_text(text: str, position: int | None = None) -> str | None:
+    start = max(0, (position or 0) - 85)
+    end = min(len(text), start + 220)
+    excerpt = text[start:end].strip()
+    if not excerpt:
         return None
-
-    lowered_text = content_text.lower()
-    match_positions = [
-        lowered_text.find(keyword)
-        for keyword in matched_keywords
-        if lowered_text.find(keyword) >= 0
-    ]
-    if not match_positions:
-        return content_text[:220].strip() or None
-
-    center = min(match_positions)
-    start = max(center - 90, 0)
-    end = min(center + 160, len(content_text))
-    prefix = "..." if start > 0 else ""
-    suffix = "..." if end < len(content_text) else ""
-    return f"{prefix}{content_text[start:end].strip()}{suffix}"
+    return f"{'…' if start else ''}{excerpt}{'…' if end < len(text) else ''}"
 
 
 def clamp_score(score: float) -> float:
-    return min(max(score, 0.0), 1.0)
-
-
-def sort_key(result: SearchResult, mode: SearchMode) -> tuple[float, float]:
-    occurrence_count = float(result.metadata.get("occurrence_count", 0))
-    if mode in {SearchMode.EXACT, SearchMode.KEYWORD}:
-        return occurrence_count, result.score
-    return result.score, occurrence_count
-
-
-def sanitize_response_metadata(metadata: dict) -> dict:
-    hidden_keys = {"searchable_text", "content_terms", "ocr_text"}
-    return {key: value for key, value in metadata.items() if key not in hidden_keys}
+    return min(1.0, max(0.0, float(score)))
