@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { getHealth, getIndexingStatus, type IndexingStatusResponse } from "../services/api.ts";
+import { isAndroidNative } from "../services/platform.ts";
 
 type BackendStatus = {
   online: boolean;
@@ -20,6 +21,13 @@ export function useBackendStatus(pollMs = 6000): BackendStatus {
   const [indexError, setIndexError] = useState(false);
 
   useEffect(() => {
+    if (isAndroidNative()) {
+      setOnline(false);
+      setChecking(false);
+      setIndexingStatus(null);
+      setIndexError(false);
+      return;
+    }
     const controller = new AbortController();
     let timer: number | undefined;
 

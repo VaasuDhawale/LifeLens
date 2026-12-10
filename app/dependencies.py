@@ -1,6 +1,13 @@
 from functools import lru_cache
 
 from app.config import get_settings, project_path
+from app.cross_device import (
+    DeviceRegistry,
+    PairingManager,
+    RemoteAuditLogger,
+    SharedSourceRegistry,
+    SlidingWindowRateLimiter,
+)
 from services.clustering import SimilarityClusteringService
 from services.file_watcher_service import FileWatcherConfig, FileWatcherService
 from services.image_embedding import CLIPImageEmbeddingConfig, CLIPImageEmbeddingService
@@ -138,3 +145,33 @@ def get_file_watcher_service() -> FileWatcherService:
         ),
         watch_directories=watch_directories,
     )
+
+
+@lru_cache
+def get_pairing_manager() -> PairingManager:
+    settings = get_settings()
+    return PairingManager(ttl_seconds=settings.remote_pairing_ttl_seconds)
+
+
+@lru_cache
+def get_device_registry() -> DeviceRegistry:
+    settings = get_settings()
+    return DeviceRegistry(store_path=project_path(settings.remote_token_store_path))
+
+
+@lru_cache
+def get_remote_rate_limiter() -> SlidingWindowRateLimiter:
+    settings = get_settings()
+    return SlidingWindowRateLimiter(max_requests=settings.remote_rate_limit_per_minute)
+
+
+@lru_cache
+def get_shared_source_registry() -> SharedSourceRegistry:
+    settings = get_settings()
+    return SharedSourceRegistry(store_path=project_path(settings.remote_shared_sources_path))
+
+
+@lru_cache
+def get_remote_audit_logger() -> RemoteAuditLogger:
+    settings = get_settings()
+    return RemoteAuditLogger(log_path=project_path(settings.remote_audit_log_path))
