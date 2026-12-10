@@ -252,15 +252,17 @@ Search modes:
 
 See [Project Repair](docs/Project-Repair/FINAL-PROJECT-REPAIR-REPORT.md) for test results, storage compatibility and a separate multilingual model setup.
 
-## Future Improvements
+## Android Application & Cross-Device Search (Phases 01–11)
 
-- Add authentication for multi-user deployments.
-- Add optional encrypted local metadata storage.
-- Add cross-device sync with user-controlled storage.
-- Add background indexing queue persistence.
-- Add video frame extraction and video transcript search.
-- Add native file-open integration per operating system.
-- Add packaged desktop builds.
+LifeLens AI includes a native Android application (`com.vaasudhawale.lifelens`, Capacitor + Kotlin + Room + ONNX Runtime) that runs offline phone-local AI search and optionally connects to your Windows backend over authenticated private HTTPS.
+
+- **Three Search Scopes:** `Phone` (100% offline local index, zero network requests), `Laptop` (authenticated private HTTPS remote search), and `All Files` (concurrent federated RRF `k = 60` ranking + SHA-256 duplicate grouping).
+- **On-Device Offline AI & OCR:**
+  - Text embeddings: `intfloat/multilingual-e5-small` (ONNX Runtime CPU, QUInt8, 384-d, MIT) supporting English, Marathi, Hindi, and multilingual semantic retrieval.
+  - Visual embeddings: `laion/CLIP-ViT-B-32-laion2B-s34B-b79K` (ONNX Runtime CPU, FP16, 512-d, MIT) for text-to-image and image-to-image search (English verified).
+  - Document extraction & OCR: `pdfbox-android`, Google ML Kit Text Recognition (Latin & Devanagari), and Office (`DOCX`/`PPTX`/`XLSX`) parsers.
+- **Secure Offline Caching & Sync:** Explicitly saved laptop files are verified with SHA-256, encrypted at rest in app-private storage using Android Keystore AES-256-GCM, and indexed locally. Manual sync is the default; optional background WorkManager sync respects Wi-Fi-only and charging-only constraints.
+- **Privacy & Security:** Remote access is disabled by default (`ENABLE_REMOTE_ACCESS=false`), reverse-proxy headers cannot impersonate localhost, bearer tokens are stored in Android Keystore AES-256-GCM, and cleartext non-loopback HTTP is blocked. See [Privacy Policy & Data Flow](docs/PRIVACY.md) and [Final Project Completion Report](docs/FINAL-PROJECT-COMPLETION-REPORT.md).
 
 ## ⚖️ License, Copyright & Commercial Terms
 

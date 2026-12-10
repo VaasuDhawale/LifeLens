@@ -7,6 +7,16 @@
 *.crt
 *.p12
 *.pfx
+*.keystore
+*.jks
+keystore.properties
+release/
+frontend/android/app/build/
+frontend/android/app/release/
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/capacitor-cordova-android-plugins/build/
+frontend/android/local.properties
 
 # Python
 __pycache__/

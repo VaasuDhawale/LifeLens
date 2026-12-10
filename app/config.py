@@ -59,6 +59,16 @@ class Settings(BaseSettings):
     sbert_batch_size: int = Field(default=32, ge=1)
     sbert_max_chars: int = Field(default=8_000, ge=1)
 
+    enable_remote_access: bool = False
+    remote_shared_roots: list[Path] = Field(default_factory=list)
+    remote_pairing_ttl_seconds: int = Field(default=120, ge=30, le=600)
+    remote_rate_limit_per_minute: int = Field(default=60, ge=1, le=600)
+    remote_token_store_path: Path = Path("storage/remote_devices.json")
+    remote_shared_sources_path: Path = Path("storage/remote_shared_sources.json")
+    remote_audit_log_path: Path = Path("storage/remote_audit.jsonl")
+    remote_token_ttl_seconds: int = Field(default=30 * 24 * 3600, ge=300)
+    remote_max_download_bytes: int = Field(default=50 * 1024 * 1024, ge=1024)
+
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",
         env_file_encoding="utf-8",

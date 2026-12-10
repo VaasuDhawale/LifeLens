@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from app.config import get_settings
 from app.dependencies import get_file_watcher_service
 from app.http_policy import LocalHTTPPolicy
-from routes import clusters, files, health, indexing, search
+from routes import clusters, files, health, indexing, remote, search
 from services.vector_db import VectorDBError
 
 logger = logging.getLogger(__name__)
@@ -78,6 +78,7 @@ def create_app() -> FastAPI:
         allowed_origins=origins,
         api_prefix=settings.api_prefix,
         max_upload_bytes=settings.max_upload_bytes,
+        enable_remote_access=settings.enable_remote_access,
     )
 
     application.include_router(health.router, prefix=settings.api_prefix)
@@ -85,6 +86,7 @@ def create_app() -> FastAPI:
     application.include_router(indexing.router, prefix=settings.api_prefix)
     application.include_router(files.router, prefix=settings.api_prefix)
     application.include_router(clusters.router, prefix=settings.api_prefix)
+    application.include_router(remote.router, prefix=settings.api_prefix)
 
     return application
 
