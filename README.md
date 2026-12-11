@@ -2,6 +2,9 @@
 
 LifeLens AI is a local-first, AI-powered personal search engine for finding documents, notes, PDFs, images, screenshots, and files with natural language. It combines keyword-first ranking, OCR, text extraction, CLIP image embeddings, Sentence-BERT text embeddings, and FAISS vector search in a React dashboard.
 
+> **📱 [Download LifeLens for Android (`LifeLens-AI.apk`)](https://github.com/VaasuDhawale/LifeLens/raw/main/LifeLens-AI.apk)** (`136.4 MB`, Android 7.0+ Beta, debug-signed) — or view all assets on **[GitHub Releases](https://github.com/VaasuDhawale/LifeLens/releases)**.  
+> *Note:* For full offline Semantic and Visual AI search, also import the separate [Text & Visual AI model packages](https://github.com/VaasuDhawale/LifeLens/releases) in **Settings → On-Device AI Model** / **On-Device Visual AI Model**.
+
 ## Screenshots
 
 The dashboard and searches below use a demo library with sample files.
