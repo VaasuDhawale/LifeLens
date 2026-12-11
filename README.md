@@ -252,6 +252,17 @@ Search modes:
 
 See [Project Repair](docs/Project-Repair/FINAL-PROJECT-REPAIR-REPORT.md) for test results, storage compatibility and a separate multilingual model setup.
 
+## Android Download (Beta Pre-Release)
+
+Download and install LifeLens AI directly on your Android phone from **[GitHub Releases](https://github.com/VaasuDhawale/LifeLens/releases)** (`v1.0.0-beta` pre-release — no USB cable required):
+
+- **Installable Beta APK:** `LifeLens-AI-1.0.0-beta.apk` (`136.4 MB` / `136,432,009` bytes, debug-signed for personal Beta testing)
+- **Offline Text AI Model (MIT):** `LifeLens-AI-1.0.0-text-model-e5-small-int8.zip` (`83.9 MB` / `83,876,256` bytes — `intfloat/multilingual-e5-small`)
+- **Offline Visual AI Model (MIT):** `LifeLens-AI-1.0.0-visual-model-clip-vit-b32-fp16.zip` (`280.3 MB` / `280,295,280` bytes — `laion/CLIP-ViT-B-32`)
+- **Requirements:** Android 7.0+ (`minSdkVersion 24`, `targetSdkVersion 35`), ~500 MB combined download (~1 GB recommended free storage after extraction & local indexing).
+- **Quick Setup:** Install `LifeLens-AI-1.0.0-beta.apk`, then import both `.zip` files directly under **Settings → On-Device AI Model** and **Settings → On-Device Visual AI Model** (no manual unzipping needed). See [Installation Guide](release/android/INSTALLATION-GUIDE.md) or [Android Installation Guide](docs/Mobile/Phase-11/05-Installation-And-Upgrade-Guide.md).
+- **Beta Limitations:** Debug-signed (`v1.0.0-beta`), physical-device runtime verification pending (`NOT TESTED`), and non-Latin visual text queries are not supported by the English CLIP text encoder.
+
 ## Android Application & Cross-Device Search (Phases 01–11)
 
 LifeLens AI includes a native Android application (`com.vaasudhawale.lifelens`, Capacitor + Kotlin + Room + ONNX Runtime) that runs offline phone-local AI search and optionally connects to your Windows backend over authenticated private HTTPS.
