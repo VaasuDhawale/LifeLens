@@ -1,15 +1,8 @@
 # LifeLens AI
 
-LifeLens AI is a local-first, AI-powered personal search engine for finding documents, notes, PDFs, images, screenshots, and files with natural language. It combines keyword-first ranking, OCR, text extraction, CLIP image embeddings, Sentence-BERT text embeddings, and FAISS vector search in a React dashboard.
+Find a PDF by a phrase you remember, a screenshot by the text inside it, or a photo by describing the scene. LifeLens builds a local index so you can search across folders even when you forget the filename.
 
-> **📱 [Download LifeLens for Android (`LifeLens-AI.apk`)](https://github.com/VaasuDhawale/LifeLens/raw/main/LifeLens-AI.apk)** (`136.4 MB`, Android 7.0+ Beta, debug-signed) — or view all assets on **[GitHub Releases](https://github.com/VaasuDhawale/LifeLens/releases)**.  
-> *Note:* For full offline Semantic and Visual AI search, also import the separate [Text & Visual AI model packages](https://github.com/VaasuDhawale/LifeLens/releases) in **Settings → On-Device AI Model** / **On-Device Visual AI Model**.
-
-## Screenshots
-
-The dashboard and searches below use a demo library with sample files.
-
-### Dashboard
+[Desktop setup](#desktop-setup) · [Search API](#search-api) · [Android beta](#android-beta) · [Test results](#test-results) · [Commercial license](LICENSE)
 
 ![LifeLens dashboard with the image library open](docs/assets/dashboard.jpg)
 
@@ -27,256 +20,136 @@ The dashboard and searches below use a demo library with sample files.
 
 </details>
 
-## Overview
+## Which search should I use?
 
-Modern personal files are scattered across folders, formats, screenshots, PDFs, notes, and project archives. LifeLens AI indexes that digital workspace locally and lets users search it with queries such as:
+| What you remember | Try | How it works |
+| --- | --- | --- |
+| A specific phrase | Exact · `Goa trip` | Looks for the normalized phrase in filenames and extracted text. |
+| A few important words | Keyword · `DAX formulas` | Ranks matches by term coverage. Raise the threshold to narrow the results. |
+| The idea behind a note | Semantic · `how databases prevent conflicting updates` | Compares vector representations of the query and indexed content. |
+| A mix of names and concepts | Hybrid · `DBMS transaction notes` | Combines the rankings from keyword, text and image search. |
+| A scene or a similar picture | Visual · `boats at sunset` | Uses OpenCLIP to compare a description or reference image with indexed photos. |
 
-- `Find my DBMS notes`
-- `Goa trip photos`
-- `DAX formulas`
-- `AI project files`
+Visual search has dedicated endpoints. The main search API accepts the other four modes.
 
-The project is privacy-focused by design. Files are indexed locally, embeddings are stored locally, and search runs against a local FastAPI backend.
+## How desktop search works
 
-## Features
-
-- Natural language search across files, documents, notes, PDFs, images, and screenshots.
-- CLIP-based image embeddings for visual search.
-- Sentence-BERT text embeddings for semantic text search.
-- FAISS-backed vector storage with persistent metadata.
-- Exact, Keyword, Semantic, and Hybrid search modes.
-- Keyword-first ranking to reduce irrelevant semantic matches.
-- Similarity threshold filtering for stricter search control.
-- OCR support for images and PDFs through Tesseract.
-- Full text extraction from PDF, TXT, Markdown, and DOCX files.
-- Real-time file monitoring with Watchdog.
-- Smart grouping for related files and collections.
-- React dashboard with library filters, sorting, and grid and list views.
-- Right-side preview panel for images, documents, metadata, scores, and match explanations.
-
-## Architecture
-
-```text
-LifeLens AI
-|-- FastAPI backend
-|   |-- Routes: search, indexing, files, health, clusters
-|   |-- Services: embeddings, OCR, indexing, FAISS, ranking, clustering
-|   `-- Models: typed request/response schemas
-|-- Local vector database
-|   |-- database/faiss/text/
-|   `-- database/faiss/images/
-|-- File indexing script
-|   `-- index_files.py
-`-- React frontend
-    |-- Search experience
-    |-- Result cards
-    |-- Preview panel
-    `-- Library and collections
+```mermaid
+flowchart TD
+    A["Selected files"] --> B["Extract text and run OCR"]
+    A --> C["Encode images with OpenCLIP"]
+    B --> D["Searchable text and filenames"]
+    B --> E["Encode text with MiniLM"]
+    E --> F["Local FAISS indexes"]
+    C --> F
+    G["React dashboard"] --> H["FastAPI search request"]
+    H --> I["Retrieve and rank matches"]
+    D --> I
+    F --> I
+    I --> J["Results and previews"]
 ```
 
-See [PROJECT_ARCHITECTURE.md](PROJECT_ARCHITECTURE.md) for a deeper technical breakdown.
+The desktop defaults are `all-MiniLM-L6-v2` for text and `ViT-B-32` for images. Tesseract reads text in screenshots and scanned pages. For hybrid queries, [the ranking code](services/search_service.py) uses weighted reciprocal rank fusion. It combines positions in each result list, giving keyword matches a small boost. This avoids comparing a text similarity score directly with an image score.
 
-## Tech Stack
+The dashboard uses React, TypeScript, Vite and Tailwind CSS. The Python backend uses FastAPI, PyTorch and FAISS. Watchdog can monitor configured folders for changes. See the [architecture notes](PROJECT_ARCHITECTURE.md) and [privacy guide](docs/PRIVACY.md).
 
-**Backend**
+## Desktop setup
 
-- Python
-- FastAPI
-- Pydantic Settings
-- FAISS
-- Sentence Transformers
-- OpenCLIP
-- PyTorch
-- Pillow
-- PyPDF
-- PyMuPDF
-- pytesseract
-- Watchdog
+For authorized users under the [commercial license](LICENSE). The commands below use Windows PowerShell, Python 3.12 and Node.js 22.12+ with npm. Install Tesseract separately for OCR.
 
-**Frontend**
-
-- React
-- Vite
-- TypeScript
-- Tailwind CSS
-- Framer Motion
-- Lucide React
-
-## Installation Guide
-
-### 1. Clone the repository
-
-```bash
-git clone https://github.com/VaasuDhawale/LifeLens.git
-cd LifeLens
-```
-
-### 2. Create a backend environment
-
-```bash
-python -m venv .venv
-```
-
-Activate it:
-
-```bash
-# Windows PowerShell
-.\.venv\Scripts\Activate.ps1
-
-# macOS / Linux
-source .venv/bin/activate
-```
-
-Install Python dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
-### 3. Configure environment variables
-
-Copy the example environment file:
-
-```bash
-cp .env.example .env
-```
-
-On Windows PowerShell:
+### 1. Install dependencies
 
 ```powershell
-Copy-Item .env.example .env
+git clone https://github.com/VaasuDhawale/LifeLens.git
+Set-Location LifeLens
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+npm.cmd --prefix frontend ci
 ```
 
-Update values only when needed. If Tesseract is not available on `PATH`, set `TESSERACT_CMD` to the absolute path of the executable.
+### 2. Configure local search
 
-The default text and image models use local cached SafeTensors weights. On a fresh machine, set SBERT_ALLOW_DOWNLOAD and CLIP_ALLOW_DOWNLOAD to true for the first model downloads, then set them to false for offline use.
+Use [the example configuration](.env.example) as a reference. Keep your local `.env` private.
 
-### 4. Install frontend dependencies
+- **First model download** — If the weights are missing, set `SBERT_ALLOW_DOWNLOAD=true` and `CLIP_ALLOW_DOWNLOAD=true` before indexing. Once both models are cached, set both flags back to `false` and restart the backend for offline use.
+- **OCR** — Set `TESSERACT_CMD` if Tesseract is outside your system path. The default language is English. Install matching language data before changing `OCR_LANGUAGE`.
+- **Folders** — Add only the folders you want the manual indexing API to access to `INDEX_ALLOWED_ROOTS`. Configure `WATCH_DIRECTORIES` separately for automatic updates.
 
-```bash
-cd frontend
-npm install
-```
+### 3. Start the application
 
-## Usage Instructions
-
-### Start on Windows
-
-Open two PowerShell terminals in the repository root. Start the backend in the first terminal.
+Open two PowerShell terminals in the cloned repository. In the first, start the API.
 
 ```powershell
 .\backend\start.ps1
 ```
 
-Start the frontend in the second terminal.
+In the second, start the dashboard.
 
 ```powershell
-Set-Location -LiteralPath '.\frontend'
-npm.cmd run dev
+npm.cmd --prefix frontend run dev
 ```
 
-Open http://127.0.0.1:5173. Vite uses port 5173 and proxies API requests to port 8000. Release either port if another checkout is listening there. The launcher fails on a detected port conflict so each terminal points to the same repository.
+Open [LifeLens](http://127.0.0.1:5173). Vite proxies API requests to port 8000. If startup fails, check whether ports 5173 and 8000 are available.
 
-Local file indexing is scoped to the configured roots. Set INDEX_ALLOWED_ROOTS in the project .env to allow another folder. The dashboard can upload supported files directly into its managed storage.
+### 4. Try a search
 
+Create a small text file containing `Goa trip itinerary`, upload it through the dashboard and wait for indexing to finish. Search for `Goa trip` in Exact mode. Open the result to check the matching text. Then try `Goa itinerary` in Keyword mode to see how word order affects retrieval.
 
-### Start the backend
+For bulk indexing, run `.\.venv\Scripts\python.exe index_files.py "C:\Path\To\Folder"` from the repository root. The default index location is `database/faiss/`.
 
-From the repository root:
+## Search API
 
-```bash
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
+Check [API health](http://127.0.0.1:8000/api/v1/health) first. A healthy server returns `"status": "ok"`. This check alone does not test model availability.
+
+```powershell
+$body = @{
+    query = "Goa trip"
+    mode = "hybrid"
+    threshold = 0.45
+    limit = 10
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/search" -ContentType "application/json" -Body $body
 ```
 
-The backend runs at:
+| Endpoint | Input |
+| --- | --- |
+| `POST /api/v1/search` | JSON query of 1–500 characters, mode, threshold from 0 to 1, and limit from 1 to 100 |
+| `GET /api/v1/search/visual` | Text description in the `q` parameter |
+| `POST /api/v1/search/visual/image` | Reference image as a multipart upload |
 
-```text
-http://127.0.0.1:8000
+See the [request schema](models/search.py) and [search routes](routes/search.py).
+
+## Android beta
+
+**Android 7.0+ · Debug-signed beta · Physical-device verification pending**
+
+The Capacitor and Kotlin app offers three scopes. **Phone** searches the local index. **Laptop** requires a paired backend over private HTTPS. **All Files** combines both result lists. Remote access is disabled by default.
+
+1. Check [GitHub Releases](https://github.com/VaasuDhawale/LifeLens/releases) for the beta APK and matching model packages.
+2. For semantic search, import the multilingual E5 Small ZIP under **Settings → On-Device AI Model**.
+3. For visual search, import the CLIP ViT-B/32 ZIP under **Settings → On-Device Visual AI Model**. Leave both archives zipped.
+
+The Android visual text encoder expects English descriptions. Multilingual text retrieval and OCR use separate models. File permissions, indexing and search responsiveness still need verification on physical phones.
+
+## Test results
+
+The [Phase 11 report](docs/FINAL-PROJECT-COMPLETION-REPORT.md) records **83 passing automated tests** across 45 backend, 34 Android and 4 frontend tests. These figures describe that run. They do not measure retrieval accuracy or latency.
+
+To check the desktop code from the repository root after setup, run the following commands.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+node --test frontend/tests/dashboard.test.mjs
+npm.cmd --prefix frontend run typecheck
+npm.cmd --prefix frontend run build
 ```
 
-Health check:
+For retrieval examples and model compatibility, see the [search evaluation report](docs/Project-Repair/FINAL-PROJECT-REPAIR-REPORT.md).
 
-```text
-GET http://127.0.0.1:8000/api/v1/health
-```
+## Author
 
-### Index sample files
-
-From the repository root:
-
-```bash
-python index_files.py
-```
-
-By default, this indexes `test_data/`. To index another folder:
-
-```bash
-python index_files.py "path/to/folder"
-```
-
-Generated FAISS indexes and metadata are written under `database/faiss/`. These files are ignored by Git because they are local runtime artifacts.
-
-### Start the frontend
-
-```bash
-cd frontend
-npm run dev
-```
-
-The frontend runs at:
-
-```text
-http://127.0.0.1:5173
-```
-
-### Search API
-
-```text
-POST http://127.0.0.1:8000/api/v1/search
-```
-
-Example payload:
-
-```json
-{
-  "query": "final year project",
-  "threshold": 0.45,
-  "mode": "hybrid",
-  "limit": 24
-}
-```
-
-Search modes:
-
-- `exact` matches Unicode-normalized literal phrases in filenames and content.
-- `keyword` ranks matching terms and uses the threshold for lexical coverage.
-- `semantic` searches normalized document and image vectors with separate scores.
-- `hybrid` combines eligible lexical, text and visual rankings with reciprocal rank fusion.
-
-See [Project Repair](docs/Project-Repair/FINAL-PROJECT-REPAIR-REPORT.md) for test results, storage compatibility and a separate multilingual model setup.
-
-## Android Download (Beta Pre-Release)
-
-Download and install LifeLens AI directly on your Android phone from **[GitHub Releases](https://github.com/VaasuDhawale/LifeLens/releases)** (`v1.0.0-beta` pre-release — no USB cable required):
-
-- **Installable Beta APK:** `LifeLens-AI-1.0.0-beta.apk` (`136.4 MB` / `136,432,009` bytes, debug-signed for personal Beta testing)
-- **Offline Text AI Model (MIT):** `LifeLens-AI-1.0.0-text-model-e5-small-int8.zip` (`83.9 MB` / `83,876,256` bytes — `intfloat/multilingual-e5-small`)
-- **Offline Visual AI Model (MIT):** `LifeLens-AI-1.0.0-visual-model-clip-vit-b32-fp16.zip` (`280.3 MB` / `280,295,280` bytes — `laion/CLIP-ViT-B-32`)
-- **Requirements:** Android 7.0+ (`minSdkVersion 24`, `targetSdkVersion 35`), ~500 MB combined download (~1 GB recommended free storage after extraction & local indexing).
-- **Quick Setup:** Install `LifeLens-AI-1.0.0-beta.apk`, then import both `.zip` files directly under **Settings → On-Device AI Model** and **Settings → On-Device Visual AI Model** (no manual unzipping needed). See [Installation Guide](release/android/INSTALLATION-GUIDE.md) or [Android Installation Guide](docs/Mobile/Phase-11/05-Installation-And-Upgrade-Guide.md).
-- **Beta Limitations:** Debug-signed (`v1.0.0-beta`), physical-device runtime verification pending (`NOT TESTED`), and non-Latin visual text queries are not supported by the English CLIP text encoder.
-
-## Android Application & Cross-Device Search (Phases 01–11)
-
-LifeLens AI includes a native Android application (`com.vaasudhawale.lifelens`, Capacitor + Kotlin + Room + ONNX Runtime) that runs offline phone-local AI search and optionally connects to your Windows backend over authenticated private HTTPS.
-
-- **Three Search Scopes:** `Phone` (100% offline local index, zero network requests), `Laptop` (authenticated private HTTPS remote search), and `All Files` (concurrent federated RRF `k = 60` ranking + SHA-256 duplicate grouping).
-- **On-Device Offline AI & OCR:**
-  - Text embeddings: `intfloat/multilingual-e5-small` (ONNX Runtime CPU, QUInt8, 384-d, MIT) supporting English, Marathi, Hindi, and multilingual semantic retrieval.
-  - Visual embeddings: `laion/CLIP-ViT-B-32-laion2B-s34B-b79K` (ONNX Runtime CPU, FP16, 512-d, MIT) for text-to-image and image-to-image search (English verified).
-  - Document extraction & OCR: `pdfbox-android`, Google ML Kit Text Recognition (Latin & Devanagari), and Office (`DOCX`/`PPTX`/`XLSX`) parsers.
-- **Secure Offline Caching & Sync:** Explicitly saved laptop files are verified with SHA-256, encrypted at rest in app-private storage using Android Keystore AES-256-GCM, and indexed locally. Manual sync is the default; optional background WorkManager sync respects Wi-Fi-only and charging-only constraints.
-- **Privacy & Security:** Remote access is disabled by default (`ENABLE_REMOTE_ACCESS=false`), reverse-proxy headers cannot impersonate localhost, bearer tokens are stored in Android Keystore AES-256-GCM, and cleartext non-loopback HTTP is blocked. See [Privacy Policy & Data Flow](docs/PRIVACY.md) and [Final Project Completion Report](docs/FINAL-PROJECT-COMPLETION-REPORT.md).
+[Pranav Dhawale](https://github.com/VaasuDhawale)
 
 ## ⚖️ License, Copyright & Commercial Terms
 
