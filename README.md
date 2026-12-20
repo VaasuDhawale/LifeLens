@@ -4,7 +4,7 @@ Find a PDF by a phrase you remember, a screenshot by the text inside it, or a ph
 
 [Desktop setup](#desktop-setup) · [Search API](#search-api) · [Android beta](#android-beta) · [Test results](#test-results) · [Commercial license](LICENSE)
 
-![LifeLens dashboard with the image library open](docs/assets/dashboard.jpg)
+![LifeLens dashboard](docs/assets/dashboard-current.png)
 
 <details>
 <summary>Document search results</summary>
