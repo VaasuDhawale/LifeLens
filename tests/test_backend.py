@@ -261,3 +261,22 @@ def test_validation_does_not_echo_input():
     response = client.post("/api/v1/search", json={"query": value, "mode": "exact"})
     assert response.status_code == 422
     assert value not in response.text
+
+
+def test_file_list_counts_text_and_visual_index_once_for_ocr_image(tmp_path, monkeypatch):
+    path = tmp_path / "scan.png"
+    primary = {"file_path": str(path), "file_name": path.name, "file_type": "image",
+               "metadata": {"content_source": "clip_image"}}
+    ocr = {**primary, "metadata": {"content_source": "ocr", "searchable_text": "private"}}
+    indexer = SimpleNamespace(
+        image_vector_db=SimpleNamespace(list_metadata=lambda: [primary]),
+        text_vector_db=SimpleNamespace(list_metadata=lambda: [ocr, ocr]),
+    )
+    monkeypatch.setitem(app.dependency_overrides, get_indexing_service, lambda: indexer)
+    response = client.get("/api/v1/files")
+    assert response.status_code == 200
+    assert response.json()["count"] == 1
+    assert response.json()["files"][0]["metadata"] == {
+        "content_source": "clip_image", "visual_indexed": True, "text_indexed": True, "ocr_indexed": True,
+    }
+    assert "coverage" not in primary and "coverage" not in ocr

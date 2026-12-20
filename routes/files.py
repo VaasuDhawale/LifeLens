@@ -32,15 +32,33 @@ def public_file_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in metadata.items() if key in PUBLIC_FILE_METADATA}
 
 
-def _indexed_records(indexer: FileIndexingService) -> dict[Path, dict[str, Any]]:
+def _indexed_records(
+    indexer: FileIndexingService, *, include_coverage: bool = False,
+) -> dict[Path, dict[str, Any]]:
     records: dict[Path, dict[str, Any]] = {}
-    for database in (indexer.image_vector_db, indexer.text_vector_db):
+    for database, channel in (
+        (indexer.image_vector_db, "visual_indexed"),
+        (indexer.text_vector_db, "text_indexed"),
+    ):
         for record in database.list_metadata():
             try:
                 path = request_path(record["file_path"])
             except HTTPException:
                 continue
-            records.setdefault(path, record)
+            if not include_coverage:
+                records.setdefault(path, record)
+                continue
+            # An image can have both a visual vector and OCR text chunks.
+            # Aggregate only booleans, leaving stored metadata and the primary record intact.
+            if path not in records:
+                records[path] = {
+                    **record,
+                    "coverage": {"visual_indexed": False, "text_indexed": False, "ocr_indexed": False},
+                }
+            flags = records[path]["coverage"]
+            flags[channel] = True
+            if channel == "text_indexed" and record["metadata"].get("content_source") == "ocr":
+                flags["ocr_indexed"] = True
     return records
 
 
@@ -74,7 +92,7 @@ def _library_file(path: Path, record: dict[str, Any], *, inspect: bool = False) 
         file_type=record["file_type"],
         size_bytes=size,
         modified_at=modified_at,
-        metadata=public_file_metadata(record["metadata"]),
+        metadata={**public_file_metadata(record["metadata"]), **record.get("coverage", {})},
     )
 
 
@@ -84,7 +102,7 @@ def list_files(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> FileListResponse:
-    records = _indexed_records(indexer)
+    records = _indexed_records(indexer, include_coverage=True)
     ordered = sorted(records, key=lambda path: (records[path]["file_name"].casefold(), str(path)))
     return FileListResponse(
         files=[_library_file(path, records[path]) for path in ordered[offset:offset + limit]],
