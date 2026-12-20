@@ -2,7 +2,7 @@
 
 Find a PDF by a phrase you remember, a screenshot by the text inside it, or a photo by describing the scene. LifeLens builds a local index so you can search across folders even when you forget the filename.
 
-[Desktop setup](#desktop-setup) · [Search API](#search-api) · [Android beta](#android-beta) · [Test results](#test-results) · [Commercial license](LICENSE)
+[Desktop setup](#desktop-setup) · [Search API](#search-api) · [Android beta](#android-beta) · [Test results](#test-results) · [MIT license](LICENSE)
 
 ![LifeLens dashboard](docs/assets/dashboard-current.png)
 
@@ -55,7 +55,7 @@ The dashboard uses React, TypeScript, Vite and Tailwind CSS. The Python backend 
 
 ## Desktop setup
 
-For authorized users under the [commercial license](LICENSE). The commands below use Windows PowerShell, Python 3.12 and Node.js 22.12+ with npm. Install Tesseract separately for OCR.
+The commands below use Windows PowerShell, Python 3.12 and Node.js 22.12+ with npm. Install Tesseract separately for OCR.
 
 ### 1. Install dependencies
 
@@ -151,13 +151,6 @@ For retrieval examples and model compatibility, see the [search evaluation repor
 
 [Pranav Dhawale](https://github.com/VaasuDhawale)
 
-## ⚖️ License, Copyright & Commercial Terms
+## License
 
-**Copyright (c) 2026 Vaasu Dhawale. All Rights Reserved.**
-
-> **⚠️ COMMERCIAL / PAID SOFTWARE:**
-> LifeLens AI is **not free or open-source software**. All copyrights, architectural patents, and intellectual property rights are exclusively owned by **Vaasu Dhawale**.
-> 
-> Any party wishing to run, deploy, integrate, distribute, or commercially use this software must obtain an official commercial license and pay the required licensing fees. Unauthorized use, copying, or hosting is strictly prohibited.
-> 
-> For licensing inquiries, pricing, or custom deployment permissions, please contact the author via [GitHub Profile](https://github.com/VaasuDhawale). See [LICENSE](LICENSE) for full legal terms.
+LifeLens is licensed under the [MIT License](LICENSE).
