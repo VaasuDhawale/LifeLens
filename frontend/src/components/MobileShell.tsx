@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Navigation, PageTransition, pages, type Page } from "./Workspace.tsx";
+import { Overview, Count, type Activity, type Entry } from "./Overview.tsx";
+import { Library, useBrowse, useSaved } from "./Library.tsx";
 import {
   CloudOff,
   Download,
@@ -51,18 +54,11 @@ import {
   type OfflineSyncSettings,
 } from "../services/platform.ts";
 
-type MobileTab = "search" | "library" | "photos" | "devices" | "settings";
+type MobileTab = Page;
 type MobileSource = "phone" | "laptop" | "all";
 type MobileMode = "exact" | "keyword" | "semantic" | "hybrid" | "visual";
 type LibraryFilter = "all" | "pdf" | "docx" | "text" | "image" | "other";
 
-const TABS: { id: MobileTab; label: string; icon: typeof Search }[] = [
-  { id: "search", label: "Search", icon: Search },
-  { id: "library", label: "Library", icon: FolderOpen },
-  { id: "photos", label: "Photos", icon: ImageIcon },
-  { id: "devices", label: "Devices", icon: Laptop },
-  { id: "settings", label: "Settings", icon: Settings },
-];
 
 const SOURCES: { id: MobileSource; label: string; icon: typeof Smartphone }[] = [
   { id: "phone", label: "Phone", icon: Smartphone },
@@ -85,32 +81,37 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function matchesFilter(file: NativeFileRecord, filter: LibraryFilter): boolean {
-  if (filter === "all") return true;
-  const ext = file.extension.toLowerCase();
-  if (filter === "pdf") return ext === "pdf" || file.mimeType === "application/pdf";
-  if (filter === "docx") return ext === "docx";
-  if (filter === "text") return ["txt", "md", "markdown", "csv", "json", "log", "tsv"].includes(ext) || file.mimeType.startsWith("text/");
-  if (filter === "image") return file.mimeType.startsWith("image/");
-  return !["pdf", "docx", "txt", "md", "markdown", "csv", "json", "log", "tsv"].includes(ext) && !file.mimeType.startsWith("image/") && !file.mimeType.startsWith("text/");
-}
 
 export function MobileShell() {
   const [darkMode, setDarkMode] = useState(() => {
     try {
-      return window.localStorage.getItem("lifelens-theme") !== "light";
+      return window.localStorage.getItem("lifelens-theme") === "dark";
     } catch {
-      return true;
+      return false;
     }
   });
-  const [tab, setTab] = useState<MobileTab>("search");
+  const [tab,setTab]=useState<MobileTab>("dashboard");
+  const browse=useBrowse();
+  const bookmarks=useSaved();
+  const [photoLimit,showPhotos]=useState(36);
+  const [session,record]=useState<Activity[]>([]);
+  const log=useCallback((page:Page,title:string,info:string,failed=false)=>{
+    const time=Date.now();
+    record(old=>[{time,page,title,info,failed},...old].slice(0,60));
+  },[]);
+  function go(next:Page){
+    if(next!==tab){
+      browse.reset();
+      if(next==="collections")browse.setGroup("Saved for later");
+      setTab(next);
+    }
+  }
   const [source, setSource] = useState<MobileSource>("phone");
   const [mode, setMode] = useState<MobileMode>("hybrid");
   const [query, setQuery] = useState("");
   const [caps, setCaps] = useState<NativePlatformCapabilities | null>(null);
   const [sources, setSources] = useState<NativeSourceRecord[]>([]);
   const [files, setFiles] = useState<NativeFileRecord[]>([]);
-  const [filter, setFilter] = useState<LibraryFilter>("all");
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [selectedPhotos, setSelectedPhotos] = useState<Set<string>>(new Set());
   const [previewFile, setPreviewFile] = useState<NativeFileRecord | null>(null);
@@ -134,7 +135,9 @@ export function MobileShell() {
   const [pairCode, setPairCode] = useState("");
   const [pairName, setPairName] = useState("My Laptop");
   const [pendingChallengeId, setPendingChallengeId] = useState<string | null>(null);
-  const [searchResults, setSearchResults] = useState<LocalSearchResultItem[]>([]);
+  const requestId=useRef(0);
+  const previewId=useRef(0);
+  const [similar,setSimilar]=useState(false);
   const [searchTotal, setSearchTotal] = useState(0);
   const [searchNotice, setSearchNotice] = useState<string | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -145,7 +148,6 @@ export function MobileShell() {
   const [federatedResults, setFederatedResults] = useState<FederatedSearchResult[]>([]);
   const [providerStatuses, setProviderStatuses] = useState<FederatedProviderStatus[]>([]);
   const [partialFailure, setPartialFailure] = useState(false);
-  const [searchOffset, setSearchOffset] = useState(0);
   const [offlineFiles, setOfflineFiles] = useState<OfflineCacheRecord[]>([]);
   const [offlineCacheStatus, setOfflineCacheStatus] = useState<OfflineCacheStatus | null>(null);
   const [syncStatus, setSyncStatus] = useState<OfflineSyncStatus | null>(null);
@@ -164,7 +166,9 @@ export function MobileShell() {
     }
   }, [darkMode]);
 
+  const loadId=useRef(0);
   const loadAllSourcesAndFiles = useCallback(async () => {
+    const version=++loadId.current;
     try {
       const [
         { sources: loadedSources },
@@ -201,6 +205,7 @@ export function MobileShell() {
         LifeLensNative.getSyncStatus().catch(() => null),
         LifeLensNative.getProviderStatus().catch(() => ({ providers: [] })),
       ]);
+      if(version!==loadId.current)return;
       setSources(loadedSources);
       setCacheStatus(cache);
       setOfflineFiles(offFilesRes.files);
@@ -220,10 +225,15 @@ export function MobileShell() {
 
       const allFiles: NativeFileRecord[] = [];
       for (const src of loadedSources) {
-        const res = await LifeLensNative.listSourceFiles({ sourceId: src.sourceId, offset: 0, limit: 200 });
-        allFiles.push(...res.files);
+        let offset=0;
+        while(version===loadId.current){
+          const res=await LifeLensNative.listSourceFiles({sourceId:src.sourceId,offset,limit:200});
+          allFiles.push(...res.files);
+          offset+=res.files.length;
+          if(!res.files.length || offset>=res.total)break;
+        }
       }
-      setFiles(allFiles);
+      if(version===loadId.current)setFiles(allFiles);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Unable to load local sources.");
     }
@@ -242,13 +252,25 @@ export function MobileShell() {
       });
     void loadAllSourcesAndFiles();
 
+    let scanFrame=0;
+    const updates:Record<string,number>={};
     const handlesPromise = Promise.all([
       LifeLensNative.addListener("scanProgress", (ev) => {
         const sid = String(ev.sourceId ?? "");
         const count = Number(ev.scannedCount ?? 0);
-        if (sid) setScanProgress((prev) => ({ ...prev, [sid]: count }));
+        if(!sid||updates[sid]===count)return;
+        updates[sid]=count;
+        if(!scanFrame)scanFrame=requestAnimationFrame(()=>{
+          scanFrame=0;
+          if(active)setScanProgress({...updates});
+        });
       }),
       LifeLensNative.addListener("scanCompleted", () => {
+        cancelAnimationFrame(scanFrame);
+        scanFrame=0;
+        for(const key of Object.keys(updates)) delete updates[key];
+        setScanProgress({});
+        log("indexing","Scan finished","Phone library");
         void loadAllSourcesAndFiles();
       }),
       LifeLensNative.addListener("permissionChanged", (ev) => {
@@ -260,6 +282,7 @@ export function MobileShell() {
     ]);
 
     return () => {
+      cancelAnimationFrame(scanFrame);
       active = false;
       void handlesPromise.then((handles) => handles.forEach((h) => void h.remove()));
     };
@@ -271,8 +294,8 @@ export function MobileShell() {
       if (previewFile) {
         setPreviewFile(null);
         setPreviewPayload(null);
-      } else if (tab !== "search") {
-        setTab("search");
+      } else if (tab !== "dashboard") {
+        setTab("dashboard");
       }
     };
     window.addEventListener("popstate", onPopState);
@@ -287,34 +310,32 @@ export function MobileShell() {
     () => sources.filter((s) => s.category === "photo_selection" || s.category === "photo_library"),
     [sources],
   );
-  const documentFiles = useMemo(
-    () => files.filter((f) => (f.sourceCategory === "document" || f.sourceCategory === "folder") && matchesFilter(f, filter)),
-    [files, filter],
-  );
   const photoFiles = useMemo(
     () => files.filter((f) => f.sourceCategory === "photo_selection" || f.sourceCategory === "photo_library" || f.mimeType.startsWith("image/")),
     [files],
   );
 
-  // Lazy-load thumbnails for visible photos
-  useEffect(() => {
-    if (tab !== "photos") return;
-    let cancelled = false;
-    const missing = photoFiles.filter((p) => !thumbnails[p.fileId] && p.accessStatus === "accessible").slice(0, 24);
-    if (missing.length === 0) return;
-    (async () => {
-      for (const item of missing) {
-        if (cancelled) break;
-        const res = await LifeLensNative.getThumbnail({ fileId: item.fileId }).catch(() => null);
-        if (!cancelled && res && res.kind === "image") {
-          setThumbnails((prev) => ({ ...prev, [item.fileId]: res.dataUrl }));
+  // Bound bridge work to a page of visible photos and batch rendered updates.
+  const thumbCache=useRef(thumbnails);
+  thumbCache.current=thumbnails;
+  useEffect(()=>{
+    if(!["photos","dashboard","library","collections"].includes(tab))return;
+    let cancelled=false;
+    const missing=photoFiles.slice(0,tab==="photos"?photoLimit:40)
+      .filter(p=>!thumbCache.current[p.fileId]&&p.accessStatus==="accessible");
+    void (async()=>{
+      for(let i=0;i<missing.length&&!cancelled;i+=4){
+        const batch:Record<string,string>={};
+        for(const item of missing.slice(i,i+4)){
+          if(cancelled)return;
+          const res=await LifeLensNative.getThumbnail({fileId:item.fileId}).catch(()=>null);
+          if(res?.kind==="image")batch[item.fileId]=res.dataUrl;
         }
+        if(!cancelled)setThumbnails(old=>({...old,...batch}));
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [tab, photoFiles, thumbnails]);
+    return ()=>{cancelled=true};
+  },[tab,photoFiles,photoLimit]);
 
   const handlePickDocuments = async () => {
     setErrorMsg(null);
@@ -395,160 +416,48 @@ export function MobileShell() {
     await loadAllSourcesAndFiles();
   };
 
-  // Offline local + Authenticated Laptop search execution
-  useEffect(() => {
-    if (tab !== "search") return;
-    const aiReady = Boolean(modelStatus?.installed);
-    const visualReady = Boolean(visualModelStatus?.installed);
-    const activeLaptop = pairedLaptops.find((l) => l.connectionState !== "ACCESS_REVOKED") ?? pairedLaptops[0];
-    if (source === "all") {
-      setSearchResults([]);
-      setSearchTotal(0);
-      setSearchNotice("All Files unified search arrives in Phase 09. Select Phone or Laptop.");
-      setSearchLoading(false);
-      return;
-    }
-    if (source === "laptop") {
-      const trimmed = query.trim();
-      if (!activeLaptop) {
-        setSearchResults([]);
-        setSearchTotal(0);
-        setSearchNotice("Pair a laptop in the Devices tab to search laptop files.");
-        setSearchLoading(false);
-        return;
-      }
-      if (!trimmed) {
-        setSearchResults([]);
-        setSearchTotal(0);
-        setSearchNotice(null);
-        setSearchLoading(false);
-        return;
-      }
-      let cancelled = false;
-      setSearchLoading(true);
-      const timer = window.setTimeout(() => {
-        LifeLensNative.searchLaptop({
-          laptopId: activeLaptop.laptopId,
-          query: trimmed,
-          mode,
-          limit: 24,
-          offset: 0,
-          threshold: searchThreshold,
-        })
-          .then((res) => {
-            if (!cancelled && !res.cancelled) {
-              setSearchResults(res.results);
-              setSearchTotal(res.total);
-              setSearchNotice(null);
-            }
-          })
-          .catch((err) => {
-            if (!cancelled) setErrorMsg(err instanceof Error ? err.message : "Laptop search failed.");
-          })
-          .finally(() => {
-            if (!cancelled) setSearchLoading(false);
-          });
-      }, 240);
-      return () => {
-        cancelled = true;
-        window.clearTimeout(timer);
-      };
-    }
-    if (
-      (mode === "visual" && !visualReady) ||
-      (mode === "semantic" && !aiReady) ||
-      (mode === "hybrid" && !aiReady && !visualReady)
-    ) {
-      setSearchResults([]);
-      setSearchTotal(0);
-      setSearchNotice(null);
-      setSearchLoading(false);
-      return;
-    }
-    const trimmed = query.trim();
-    if (!trimmed) {
-      void LifeLensNative.cancelFederatedSearch().catch(() => undefined);
-      setFederatedResults([]);
-      setSearchResults([]);
-      setSearchTotal(0);
-      setSearchOffset(0);
-      setPartialFailure(false);
-      setSearchNotice(null);
-      setSearchLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setSearchLoading(true);
-    setSearchOffset(0);
-    const timer = window.setTimeout(() => {
-      const req = {
-        query: trimmed,
-        scope: source,
-        mode,
-        threshold: mode === "visual" ? Math.min(searchThreshold, 0.25) : searchThreshold,
-        limit: 24,
-        offset: 0,
-        sort: searchSort,
-        offlineOnly,
-        includeCachedOnLaptopOffline: true,
-        fileTypes: searchFilter === "all" ? [] : [searchFilter],
-      };
-      const callPromise =
-        source === "phone"
-          ? LifeLensNative.searchPhone(req)
-          : LifeLensNative.searchAllFiles(req);
-      callPromise
-        .then((res) => {
-          if (!cancelled && !res.cancelled && !res.stale) {
-            setFederatedResults(res.results);
-            setSearchTotal(res.total);
-            setPartialFailure(res.partialFailure);
-            setProviderStatuses(res.providerStatuses);
-            setSearchNotice(res.notice ?? null);
-          }
-        })
-        .catch((err) => {
-          if (!cancelled) setErrorMsg(err instanceof Error ? err.message : "Search failed.");
-        })
-        .finally(() => {
-          if (!cancelled) setSearchLoading(false);
-        });
-    }, 220);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [tab, query, mode, source, offlineOnly, searchThreshold, searchSort, searchFilter, modelStatus?.installed, visualModelStatus?.installed, pairedLaptops]);
-
-  const handleLoadMoreSearch = async () => {
-    const trimmed = query.trim();
-    if (!trimmed || searchLoading) return;
-    const nextOffset = federatedResults.length;
+  // Keep all three scopes on the same native result contract.
+  const needsModel=source==="phone" && (
+    (mode==="visual"&&!visualModelStatus?.installed) ||
+    (mode==="semantic"&&!modelStatus?.installed) ||
+    (mode==="hybrid"&&!modelStatus?.installed&&!visualModelStatus?.installed));
+  const runQuery=useCallback(async (id:number,offset=0)=>{
+    if(id!==requestId.current)return;
     setSearchLoading(true);
     try {
-      const req = {
-        query: trimmed,
-        scope: source,
-        mode,
-        threshold: mode === "visual" ? Math.min(searchThreshold, 0.25) : searchThreshold,
-        limit: 24,
-        offset: nextOffset,
-        sort: searchSort,
-        offlineOnly,
-        includeCachedOnLaptopOffline: true,
-        fileTypes: searchFilter === "all" ? [] : [searchFilter],
-      };
-      const res = source === "phone" ? await LifeLensNative.searchPhone(req) : await LifeLensNative.searchAllFiles(req);
-      if (!res.cancelled && !res.stale) {
-        setFederatedResults((prev) => [...prev, ...res.results]);
-        setSearchTotal(res.total);
-        setSearchOffset(nextOffset);
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to load more results.");
+      const req={query:query.trim(),scope:source,mode,threshold:searchThreshold,limit:24,offset,
+        sort:searchSort,offlineOnly,includeCachedOnLaptopOffline:true,
+        fileTypes:searchFilter==="all"?[]:[searchFilter]};
+      const res=await (source==="phone"?LifeLensNative.searchPhone(req):LifeLensNative.searchAllFiles(req));
+      if(id!==requestId.current||res.cancelled||res.stale)return;
+      setFederatedResults(old=>offset?[...old,...res.results]:res.results);
+      setSearchTotal(res.total);
+      setPartialFailure(res.partialFailure);
+      setProviderStatuses(res.providerStatuses);
+      setSearchNotice(res.notice??null);
+      if(!offset)log("search","Search complete",res.total+" results");
+    } catch(err){
+      if(id===requestId.current)setErrorMsg(err instanceof Error?err.message:"Search failed.");
     } finally {
-      setSearchLoading(false);
+      if(id===requestId.current)setSearchLoading(false);
     }
+  },[query,source,mode,searchThreshold,searchSort,offlineOnly,searchFilter,log]);
+  useEffect(()=>{
+    if(similar)return;
+    const id=++requestId.current;
+    setFederatedResults([]);
+    setSearchTotal(0);setSearchNotice(null);setPartialFailure(false);setSearchLoading(false);
+    if(needsModel||!query.trim())return;
+    setSearchLoading(true);
+    const timer=window.setTimeout(()=>void runQuery(id),220);
+    return ()=>{window.clearTimeout(timer);if(requestId.current===id)requestId.current++};
+  },[runQuery,similar,needsModel,query]);
+  const handleLoadMoreSearch=()=>runQuery(requestId.current,federatedResults.length);
+  const cancelSearch=()=>{
+    requestId.current++;
+    setSearchLoading(false);
+    setSearchNotice("Search cancelled.");
+    void LifeLensNative.cancelFederatedSearch().catch(()=>undefined);
   };
 
   const handleOpenFederatedPreview = async (item: FederatedSearchResult) => {
@@ -571,16 +480,18 @@ export function MobileShell() {
     } else if (item.providerIdentity === "offline_cache") {
       const cacheRecord = offlineFiles.find((c) => c.localFileId === item.opaqueFileId || c.remoteFileId === item.opaqueFileId);
       if (cacheRecord) {
+        const version=++previewId.current;
         setPreviewFile(pseudoFile);
         setPreviewPayload(null);
         setPreviewLoading(true);
         try {
           const payload = await LifeLensNative.getOfflinePreview({ cacheId: cacheRecord.cacheId });
-          setPreviewPayload(payload);
+          if(version===previewId.current)setPreviewPayload(payload);
         } catch (err) {
+          if(version!==previewId.current)return;
           setPreviewPayload({ kind: "unavailable", code: "ERROR", message: err instanceof Error ? err.message : "Offline preview failed." });
         } finally {
-          setPreviewLoading(false);
+          if(version===previewId.current)setPreviewLoading(false);
         }
       } else {
         await handleOpenPreview(pseudoFile, "android");
@@ -629,7 +540,8 @@ export function MobileShell() {
   const handleSyncAllOffline = async () => {
     setSyncingOffline(true);
     try {
-      await LifeLensNative.syncSelectedFiles();
+      const summary=await LifeLensNative.syncSelectedFiles();
+      log("settings","Offline sync finished",summary.updated+" updated · "+summary.failed+" failed",summary.failed>0);
       await loadAllSourcesAndFiles();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Synchronization failed.");
@@ -657,26 +569,33 @@ export function MobileShell() {
   };
 
   const handleFindSimilarImages = async (fileId?: string) => {
-    setErrorMsg(null);
-    setSearchNotice(null);
-    setTab("search");
-    setMode("visual");
-    setSearchLoading(true);
+    const id=++requestId.current;
+    setErrorMsg(null); setSearchNotice(null); setSimilar(true);
+    setSource("phone"); setMode("visual"); setTab("search"); setQuery("");
+    setFederatedResults([]);setSearchTotal(0);setPartialFailure(false);setSearchLoading(true);
     try {
-      const res = await LifeLensNative.searchSimilarImages(fileId ? { fileId, threshold: 0.65, limit: 30 } : { threshold: 0.65, limit: 30 });
-      if (!res.cancelled) {
-        setSearchResults(res.results);
-        setSearchTotal(res.total);
-        setSearchNotice(res.notice ?? null);
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Similar image search failed.");
-    } finally {
-      setSearchLoading(false);
-    }
+      const res=await LifeLensNative.searchSimilarImages({fileId,threshold:0.65,limit:30});
+      if(id!==requestId.current || res.cancelled)return;
+      setFederatedResults(res.results.map((f:LocalSearchResultItem,i)=>({
+        compositeId:f.fileId,opaqueFileId:f.fileId,sourceDeviceId:f.sourceId,
+        sourceDeviceName:"Phone",providerIdentity:"phone_local",fileName:f.displayName,
+        fileSize:f.sizeBytes,modifiedAt:f.modifiedAt,fileType:f.fileType,searchMode:f.searchMode,
+        snippet:f.snippet,matchedKeywords:f.matchedKeywords,filenameMatch:f.filenameMatch,
+        contentMatch:f.contentMatch,phraseMatch:f.phraseMatch,occurrenceCount:f.occurrenceCount,
+        matchSources:["visual"],matchSummary:"Visual similarity",previewAvailable:f.previewAvailable,
+        downloadAvailable:false,connectionAvailable:true,offlineCacheStatus:"on_phone",
+        rawProviderScore:f.score,visualSimilarity:f.visualSimilarity,fusedScore:f.score,
+        providerRank:i+1,duplicateCopies:[]
+      })));
+      setSearchTotal(res.results.length); setSearchNotice(res.notice??null);
+      log("search","Similar images",res.results.length+" matches");
+    }catch(err){
+      if(id===requestId.current)setErrorMsg(err instanceof Error?err.message:"Similar image search failed.");
+    }finally{if(id===requestId.current)setSearchLoading(false)}
   };
 
   const handleOpenPreview = async (file: NativeFileRecord, sourceDevice: "android" | "laptop" = "android") => {
+    const version=++previewId.current;
     setPreviewFile(file);
     setPreviewPayload(null);
     setPreviewLoading(true);
@@ -685,15 +604,16 @@ export function MobileShell() {
         sourceDevice === "laptop"
           ? await LifeLensNative.getRemotePreview({ laptopId: file.sourceId, fileId: file.fileId })
           : await LifeLensNative.getPreview({ fileId: file.fileId });
-      setPreviewPayload(payload);
+      if(version===previewId.current)setPreviewPayload(payload);
     } catch (err) {
+      if(version!==previewId.current)return;
       setPreviewPayload({
         kind: "unavailable",
         code: "ERROR",
         message: err instanceof Error ? err.message : "Preview failed.",
       });
     } finally {
-      setPreviewLoading(false);
+      if(version===previewId.current)setPreviewLoading(false);
     }
   };
 
@@ -718,35 +638,67 @@ export function MobileShell() {
     });
   };
 
-  const surface = darkMode ? "bg-[#050505] text-zinc-100" : "bg-zinc-50 text-zinc-900";
-  const card = darkMode ? "border-white/10 bg-white/[0.04]" : "border-zinc-200 bg-white";
-  const muted = darkMode ? "text-zinc-400" : "text-zinc-600";
-
+  async function install(visual:boolean) {
+    const name=visual?"Visual model":"Text model";
+    try{
+      const result=await (visual?LifeLensNative.importVisualModel():LifeLensNative.importModel());
+      if(result.cancelled)return;
+      if(result.installed)log("models",name+" installed",result.status||"On this phone");
+      else if(result.error)throw Error(result.error);
+      await loadAllSourcesAndFiles();
+    }catch(err){
+      const reason=err instanceof Error?err.message:"Could not import model";
+      setErrorMsg(reason);
+      log("models",name+" import failed",reason,true);
+    }
+  }
+  async function runOcr(){
+    try{
+      await LifeLensNative.startOcrIndexing({scriptHint:ocrScriptHint});
+      log("indexing","OCR requested","Phone library");
+      await loadAllSourcesAndFiles();
+    }catch(err){
+      const reason=err instanceof Error?err.message:"Could not start OCR";
+      setErrorMsg(reason);
+      log("indexing","OCR request failed",reason,true);
+    }
+  }
+  const card = "native-card";
+  const muted = "muted";
+  const entries=useMemo<Entry[]>(()=>files.map(file=>({
+    id:file.fileId,name:file.displayName,type:file.mimeType.startsWith("image/")?"image":file.extension,
+    image:thumbnails[file.fileId],modified:file.modifiedAt,
+    source:sources.find(s=>s.sourceId===file.sourceId)?.displayName||"Phone",
+    open:()=>void handleOpenPreview(file),ocr:file.extractionStatus?.toLowerCase().includes("ocr")
+  })),[files,sources,thumbnails]);
+  const groups=useMemo(()=>sources.map(src=>({title:src.displayName,
+    ids:new Set(files.filter(f=>f.sourceId===src.sourceId).map(f=>f.fileId))})),[sources,files]);
+  const events:Activity[]=[
+    ...pairedLaptops.flatMap(l=>l.lastConnectedAt?[{time:l.lastConnectedAt,title:"Last laptop connection",info:l.displayName,page:"devices" as const}]:[]),
+    ...session,...indexingErrors.map(e=>({time:e.createdAt,title:e.errorCode,info:e.message,failed:true,page:"indexing" as const})),
+    ...sources.flatMap(s=>s.lastSuccessfulScanAt?[{time:s.lastSuccessfulScanAt,title:"Last successful scan",info:s.displayName,page:"indexing" as const}]:[])
+  ].sort((a,b)=>b.time-a.time);
+  const percent=(n?:number,total?:number)=>n!==undefined&&total?Math.min(100,Math.round(n*100/total)):null;
+  const model=(installed?:boolean)=>installed===undefined?"Unknown":installed?"Ready":"Missing";
   return (
-    <div className={`min-h-screen flex flex-col ${surface} safe-area-top`}>
-      <header className={`flex items-center justify-between border-b px-4 py-3 ${darkMode ? "border-white/10 bg-[#090B0A]" : "border-zinc-200 bg-white"}`}>
-        <div className="flex items-center gap-2.5">
-          <div className="grid size-9 place-items-center rounded-lg border border-emerald-400/30 bg-emerald-400/15 text-emerald-300">
-            <ShieldCheck className="size-5" />
-          </div>
-          <div>
-            <h1 className="text-sm font-semibold tracking-tight">LifeLens AI</h1>
-            <p className={`text-[11px] ${muted}`}>
-              Offline Mobile · {files.length} local file{files.length === 1 ? "" : "s"}
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => setDarkMode((prev) => !prev)}
-          aria-label="Toggle theme"
-          className={`grid size-11 place-items-center rounded-lg border ${card}`}
-        >
-          {darkMode ? <Sun className="size-4" /> : <Moon className="size-4" />}
-        </button>
-      </header>
+    <div className={"life native"+(darkMode?" theme-dark":"")}>
+      <div className="workspace">
+      <Navigation page={tab} go={go}/>
+      <PageTransition page={tab}>
+      <main className="screen space-y-4">
+        {tab!=="dashboard"&&tab!=="collections"&&tab!=="library"&&<div className="between">
+          <h1 className="page-title">{pages[tab][0]}</h1>
+          <button className="circle" aria-label="Toggle theme" onClick={()=>setDarkMode(prev=>!prev)}>{darkMode?<Sun/>:<Moon/>}</button>
+        </div>}
+        {tab==="dashboard"&&<Overview files={entries} events={events} go={go} online={!!caps?.localStorageAvailable}
+          openType={i=>{go(i===4?"photos":"library");browse.reset(i)}} libraryReady={!!libraryStats} phone
+          total={libraryStats?.totalIndexedMetadata??null} pending={libraryStats?.pendingFiles??null}
+          status={Object.keys(scanProgress).length?"Scanning files":caps?.localStorageAvailable?"Local storage ready":"Checking storage"}
+          models={[model(modelStatus?.installed),model(visualModelStatus?.installed),model(ocrModels.length?ocrModels.some(m=>m.installed):undefined)]}
+          coverage={[percent(searchStats?.indexedDocuments,searchStats?.totalFiles),percent(visualStats?.indexedImages,visualStats?.totalImages),percent(extractionStats?.ocrIndexedImages,visualStats?.totalImages)]}/>}
+        {(tab==="collections"||tab==="library")&&<Library files={entries} mode={tab} bookmarks={bookmarks} state={browse} groups={groups}
+          similar={visualModelStatus?.installed?item=>void handleFindSimilarImages(item.id):undefined}/>}
 
-      <main className="flex-1 overflow-y-auto px-4 py-4 pb-24 space-y-4">
         {errorMsg && (
           <div className="flex items-center justify-between rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
             <span>{errorMsg}</span>
@@ -768,7 +720,7 @@ export function MobileShell() {
                   id="mobile-search-input"
                   type="search"
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={e=>{setSimilar(false);setQuery(e.target.value)}}
                   placeholder="Search documents, notes, or photos..."
                   className="w-full bg-transparent text-sm outline-none placeholder:text-zinc-500"
                 />
@@ -783,7 +735,7 @@ export function MobileShell() {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setSource(item.id)}
+                    onClick={()=>{setSimilar(false);setSource(item.id)}}
                     className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition ${
                       active ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300" : `${card} ${muted}`
                     }`}
@@ -800,7 +752,7 @@ export function MobileShell() {
                 const active = mode === item.id;
                 const aiReady = Boolean(modelStatus?.installed);
                 const visualReady = Boolean(visualModelStatus?.installed);
-                const supported =
+                const supported = source!=="phone" ||
                   item.id === "exact" ||
                   item.id === "keyword" ||
                   (item.id === "semantic" && aiReady) ||
@@ -810,7 +762,7 @@ export function MobileShell() {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setMode(item.id)}
+                    onClick={()=>{setSimilar(false);setMode(item.id)}}
                     className={`min-h-[40px] rounded-full border px-3 text-xs font-medium transition ${
                       active
                         ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300"
@@ -833,7 +785,7 @@ export function MobileShell() {
                 </button>
               )}
             </div>
-
+            {similar?<button className="secondary-button" onClick={()=>setSimilar(false)}>Clear similar images</button>:<>
             {mode !== "exact" && (
               <div className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${card}`}>
                 <label className="flex items-center gap-2">
@@ -863,13 +815,13 @@ export function MobileShell() {
             )}
 
             <div className="flex gap-1.5 overflow-x-auto pb-1">
-              {(["all", "document", "pdf", "text", "image", "other"] as const).map((f) => (
+              {(["all","pdf","docx","text","image","other"] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
-                  onClick={() => setSearchFilter(f === "document" ? "pdf" : f)}
+                  onClick={()=>setSearchFilter(f)}
                   className={`min-h-[34px] shrink-0 rounded-full border px-3 text-xs capitalize ${
-                    (f === "document" ? searchFilter === "pdf" : searchFilter === f)
+                    searchFilter === f
                       ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300"
                       : `${card} ${muted}`
                   }`}
@@ -889,12 +841,12 @@ export function MobileShell() {
                 Offline only
               </button>
             </div>
-
-            {source === "phone" && (mode === "semantic" || mode === "hybrid") && !modelStatus?.installed ? (
+            </>}
+            {needsModel ? (
               <section className={`rounded-xl border p-4 text-xs ${card} ${muted}`}>
-                {mode.toUpperCase()} search requires installing the local AI model in <strong>Settings → On-Device AI Model</strong>.
+                Install a compatible model in AI Models to use {mode} search on your phone.
               </section>
-            ) : !query.trim() ? (
+            ) : !query.trim() && !similar ? (
               <section className={`rounded-xl border p-4 space-y-1.5 ${card}`}>
                 <h2 className="text-sm font-semibold">
                   {source === "phone"
@@ -917,7 +869,7 @@ export function MobileShell() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => void LifeLensNative.cancelFederatedSearch().then(() => setSearchLoading(false))}
+                  onClick={cancelSearch}
                   className="rounded-md border border-white/15 px-2 py-1 text-[11px]"
                 >
                   Cancel
@@ -937,7 +889,7 @@ export function MobileShell() {
               <section className="space-y-2">
                 <div className={`flex items-center justify-between text-[11px] ${muted}`}>
                   <span>
-                    {searchTotal} {source === "all" ? "unified" : source} {mode} result{searchTotal === 1 ? "" : "s"}
+                    <Count value={searchTotal}/> {source === "all" ? "unified" : source} {mode} result{searchTotal === 1 ? "" : "s"}
                   </span>
                   {partialFailure && (
                     <span className="text-amber-300">Partial results</span>
@@ -948,7 +900,7 @@ export function MobileShell() {
                     {searchNotice}
                   </div>
                 )}
-                {federatedResults.map((item) => {
+                {federatedResults.map((item,i) => {
                   const sourceBadge =
                     item.offlineCacheStatus === "on_phone"
                       ? "On this phone"
@@ -966,7 +918,8 @@ export function MobileShell() {
                   return (
                     <div
                       key={item.compositeId}
-                      className={`w-full rounded-xl border p-3 text-left space-y-2 transition hover:border-emerald-400/40 ${card}`}
+                      style={{animationDelay:Math.min(i,7)*.045+"s"}}
+                      className="native-result w-full rounded-xl border p-3 text-left space-y-2"
                     >
                       <button
                         type="button"
@@ -1129,54 +1082,6 @@ export function MobileShell() {
               </section>
             )}
 
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
-              {(["all", "pdf", "docx", "text", "image", "other"] as LibraryFilter[]).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => setFilter(f)}
-                  className={`min-h-[36px] shrink-0 rounded-full border px-3 text-xs capitalize ${
-                    filter === f ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300" : `${card} ${muted}`
-                  }`}
-                >
-                  {f}
-                </button>
-              ))}
-            </div>
-
-            {documentFiles.length === 0 ? (
-              <section className={`rounded-xl border p-4 text-xs ${card} ${muted}`}>
-                No documents discovered yet. Use "Add Files" or "Add Folder" to authorize local phone files.
-              </section>
-            ) : (
-              <section className="space-y-2">
-                {documentFiles.map((file) => (
-                  <button
-                    key={file.fileId}
-                    type="button"
-                    onClick={() => void handleOpenPreview(file)}
-                    className={`w-full rounded-xl border p-3 text-left transition hover:border-emerald-400/40 ${card}`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <FileText className="size-4 shrink-0 text-emerald-300" />
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-medium">{file.displayName}</div>
-                          <div className={`text-[11px] ${muted}`}>
-                            {formatBytes(file.sizeBytes)} · {file.extension || "file"} ·{" "}
-                            {file.isCloudOnly ? "Cloud-only" : file.extractionSupported ? "Extractable" : "Metadata only"}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="shrink-0 text-[11px] text-emerald-300">
-                        {file.previewAvailable ? "Preview" : "Info"}
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </section>
-            )}
-
             <section className="space-y-2 pt-2">
               <div className="flex items-center justify-between">
                 <h2 className={`text-xs font-semibold uppercase tracking-wider ${muted}`}>
@@ -1274,7 +1179,7 @@ export function MobileShell() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => void LifeLensNative.startOcrIndexing({ scriptHint: ocrScriptHint }).then(() => loadAllSourcesAndFiles())}
+                    onClick={()=>void runOcr()}
                     className="rounded-md border border-white/15 px-2 py-1 text-[11px]"
                   >
                     Run OCR
@@ -1301,14 +1206,17 @@ export function MobileShell() {
                 </button>
               )}
             </div>
-
+            {selectedPhotos.size>0&&<div className="row">
+              <button className="secondary-button" onClick={()=>{bookmarks.saveAll(selectedPhotos);setSelectedPhotos(new Set())}}>Save selection</button>
+              {selectedPhotos.size===1&&visualModelStatus?.installed&&<button className="pill" onClick={()=>void handleFindSimilarImages([...selectedPhotos][0])}>Find similar</button>}
+            </div>}
             {photoFiles.length === 0 ? (
               <section className={`rounded-xl border p-4 text-xs ${card} ${muted}`}>
                 No photos authorized yet. Use "Select Photos" (Android Photo Picker) or "Connect Library".
               </section>
             ) : (
               <div className="grid grid-cols-3 gap-2">
-                {photoFiles.map((photo) => {
+                {photoFiles.slice(0,photoLimit).map((photo) => {
                   const thumb = thumbnails[photo.fileId];
                   const isSelected = selectedPhotos.has(photo.fileId);
                   return (
@@ -1335,7 +1243,7 @@ export function MobileShell() {
                         type="button"
                         onClick={() => togglePhotoSelect(photo.fileId)}
                         aria-label={`Select ${photo.displayName}`}
-                        className={`absolute right-1.5 top-1.5 grid size-6 place-items-center rounded-full border text-[10px] font-bold ${
+                        className={`photo-select absolute right-1.5 top-1.5 grid size-6 place-items-center rounded-full border text-[10px] font-bold ${
                           isSelected ? "border-emerald-300 bg-emerald-400 text-black" : "border-white/30 bg-black/60 text-white"
                         }`}
                       >
@@ -1346,6 +1254,7 @@ export function MobileShell() {
                 })}
               </div>
             )}
+            {photoFiles.length>photoLimit&&<button className="secondary-button" onClick={()=>showPhotos(n=>n+36)}>Show more photos</button>}
           </>
         )}
 
@@ -1498,7 +1407,7 @@ export function MobileShell() {
           </div>
         )}
 
-        {tab === "settings" && (
+        {tab === "indexing" && (
           <div className="space-y-4">
             <section className={`rounded-xl border p-4 space-y-3 ${card}`}>
               <div className="flex items-center justify-between">
@@ -1582,7 +1491,10 @@ export function MobileShell() {
                 </div>
               )}
             </section>
-
+          </div>
+        )}
+        {tab==="models"&&(
+          <div className="space-y-4">
             <section className={`rounded-xl border p-4 space-y-3 ${card}`}>
               <h2 className="text-sm font-semibold">On-Device AI Model</h2>
               {modelStatus ? (
@@ -1603,7 +1515,7 @@ export function MobileShell() {
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => void LifeLensNative.importModel().then(() => loadAllSourcesAndFiles())}
+                      onClick={()=>void install(false)}
                       className="rounded-lg border border-emerald-400/35 bg-emerald-400/15 px-3 py-1.5 text-xs font-medium text-emerald-300"
                     >
                       Import Model (.zip)
@@ -1653,7 +1565,7 @@ export function MobileShell() {
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => void LifeLensNative.importVisualModel().then(() => loadAllSourcesAndFiles())}
+                      onClick={()=>void install(true)}
                       className="rounded-lg border border-emerald-400/35 bg-emerald-400/15 px-3 py-1.5 text-xs font-medium text-emerald-300"
                     >
                       Import Visual Model (.zip)
@@ -1724,14 +1636,18 @@ export function MobileShell() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void LifeLensNative.startOcrIndexing({ scriptHint: ocrScriptHint }).then(() => loadAllSourcesAndFiles())}
+                  onClick={()=>void runOcr()}
                   className="rounded-lg border border-white/15 px-3 py-1.5 text-xs font-medium"
                 >
                   Run Full OCR
                 </button>
               </div>
             </section>
-
+          </div>
+        )}
+        {tab==="settings"&&(
+          <div className="space-y-4">
+            <div className="row"><button className="pill" onClick={()=>go("models")}>AI Models</button><button className="pill" onClick={()=>go("indexing")}>Indexing</button></div>
             <section className={`rounded-xl border p-4 space-y-3 ${card}`}>
               <h2 className="text-sm font-semibold">Offline Cache &amp; Synchronization</h2>
               <div className={`text-xs ${muted}`}>
@@ -1841,7 +1757,8 @@ export function MobileShell() {
           </div>
         )}
       </main>
-
+      </PageTransition>
+      </div>
       {previewFile && (
         <div
           role="dialog"
@@ -1894,32 +1811,6 @@ export function MobileShell() {
         </div>
       )}
 
-      <nav
-        aria-label="Mobile navigation"
-        className={`fixed bottom-0 inset-x-0 z-30 border-t safe-area-bottom ${
-          darkMode ? "border-white/10 bg-[#090B0A]/95" : "border-zinc-200 bg-white/95"
-        } backdrop-blur-lg`}
-      >
-        <div className="grid grid-cols-5">
-          {TABS.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`flex min-h-[56px] flex-col items-center justify-center gap-1 text-[11px] font-medium ${
-                  active ? "text-emerald-400" : muted
-                }`}
-              >
-                <Icon className="size-4" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
     </div>
   );
 }

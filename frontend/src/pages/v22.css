@@ -1,0 +1,369 @@
+/* The 998px-wide board in the reference defines one design unit per .1cqw. */
+:root {
+  --pine: #0d332c;
+  --deep: #041f1e;
+  --mint: #a5eedb;
+  --sea: #21836d;
+  --peach: #ffae7b;
+  --paper: #fff;
+  --ink: #152924;
+  --quiet: #586c66;
+  --well: #edf0ee;
+  --line: #183b3015;
+  --cast: 0 9px 22px -12px #16332e3d, 0 2px 5px #173b3004;
+  --ease: cubic-bezier(0.2, 0.76, 0.23, 1);
+  --canvas:
+    radial-gradient(ellipse 42% 67% at 20% 9%, #acded0, transparent 84%),
+    radial-gradient(ellipse 39% 64% at 89% 42%, #e8d5c3, transparent 88%),
+    radial-gradient(ellipse 45% 62% at 55% 108%, #c5d7dd, transparent 85%), #dee7e4;
+}
+html,
+body {
+  background: #f6f5f5;
+  color: var(--ink);
+}
+html:has(.scene) {
+  scroll-behavior: auto;
+}
+.scene {
+  min-height: 100dvh;
+  padding: clamp(10px, 1vw, 18px) 0;
+  background: #f6f5f5;
+  display: grid;
+  align-items: center;
+}
+.life {
+  background: var(--canvas);
+  color: var(--ink);
+  border-radius: 2.25vw;
+  margin: auto;
+  width: min(92.4vw, 1730px);
+  container-type: inline-size;
+  font-family: "Inter", "Segoe UI", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  line-height: 1.35;
+}
+.theme-dark {
+  --paper: #163731;
+  --ink: #effbf6;
+  --quiet: #b3ccc3;
+  --well: #21463f;
+  --line: #dffff01f;
+  --canvas: radial-gradient(ellipse at 16% 8%, #1a5147, transparent 63%), #082720;
+  --sea: #75d5b9;
+  color-scheme: dark;
+}
+.scene:has(.theme-dark) {
+  background: #051813;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: 4.4cqw minmax(0, 1fr);
+  gap: 2.5cqw;
+  padding: 1.85cqw;
+  align-items: start;
+  min-height: 56.8cqw;
+  font-size: max(12px, 1cqw);
+}
+.workspace > * {
+  min-width: 0;
+}
+.life h1,
+.life h2,
+.life h3,
+.life strong {
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.16;
+}
+.life h1 {
+  font-size: max(25px, 2.6cqw);
+}
+.life h2 {
+  font-size: max(15px, 1.42cqw);
+}
+.life small {
+  font-size: max(11px, 0.9cqw);
+  color: var(--quiet);
+}
+.life button,
+.life select,
+.life input {
+  font: inherit;
+  color: inherit;
+}
+.life button,
+.life select,
+.life label:has(input[type="file"]) {
+  cursor: pointer;
+}
+.life button {
+  transition:
+    background 0.2s,
+    color 0.2s,
+    box-shadow 0.2s,
+    transform 0.2s var(--ease);
+}
+.life button:disabled,
+.life label:has(input:disabled) {
+  cursor: default;
+  opacity: 0.54;
+}
+.life button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.life :is(button, a, select, input):focus-visible,
+.life label:focus-within {
+  outline: 2px solid var(--sea);
+  outline-offset: 2px;
+}
+.life input {
+  min-width: 0;
+  accent-color: var(--sea);
+}
+.life input::placeholder {
+  color: var(--quiet);
+}
+.life svg {
+  flex-shrink: 0;
+  stroke-width: 1.75;
+}
+.life .tile,
+.settings-card,
+.manage-dialog {
+  background: var(--paper);
+  border-radius: max(16px, 1.5cqw);
+  box-shadow: var(--cast);
+  min-width: 0;
+}
+.life .tile {
+  padding: 1.45cqw;
+}
+.row,
+.between,
+.primary-button,
+.secondary-button,
+.icon-button,
+.pill,
+.circle {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.between {
+  justify-content: space-between;
+}
+.life :is(.primary-button, .secondary-button, .icon-button, .pill, .circle) {
+  justify-content: center;
+  border-radius: 99px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.life .primary-button,
+.life .pill {
+  padding: 0.82em 1.32em;
+  background: var(--deep);
+  color: white;
+}
+.life .pill {
+  padding: 0.74em 1.1em;
+  font-size: max(11px, 0.88cqw);
+  white-space: nowrap;
+}
+.life .apricot {
+  background: var(--peach);
+  color: #392011;
+}
+.life .mint {
+  background: var(--mint);
+  color: var(--deep);
+}
+.life .secondary-button,
+.life .icon-button {
+  padding: 0.75em 1em;
+  background: var(--well);
+}
+.life .circle,
+.life .icon-button {
+  width: max(28px, 2.55cqw);
+  aspect-ratio: 1;
+  padding: 0;
+  background: var(--paper);
+}
+.life .icon-button {
+  width: 40px;
+  background: var(--well);
+}
+.life :is(.primary-button, .secondary-button, .icon-button, .pill, .circle):hover:not(:disabled) {
+  box-shadow: 0 4px 13px #102a2926;
+  transform: translateY(-2px);
+}
+.life .circle svg,
+.life .pill svg {
+  width: 1.26em;
+  height: 1.26em;
+}
+.life .muted {
+  color: var(--quiet);
+}
+.life .warning,
+.dialog-error {
+  background: #ffeee7;
+  color: #823d29;
+  border-radius: 14px;
+  padding: 1em;
+  overflow-wrap: anywhere;
+}
+.life .blank {
+  padding: 2em;
+  text-align: center;
+  color: var(--quiet);
+  background: var(--paper);
+  border-radius: 18px;
+}
+.life .cut {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.life .dark-panel {
+  background: linear-gradient(138deg, var(--pine), var(--deep));
+  color: #f4fffc;
+}
+.life .dark-panel small {
+  color: #c2d5d0;
+}
+.life .count {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.047em;
+  display: inline-block;
+}
+.life .subline {
+  color: var(--quiet);
+  margin-top: 0.5em;
+}
+.life .meter {
+  overflow: hidden;
+  background: var(--well);
+  border-radius: 12px;
+  height: 0.47em;
+  display: flex;
+}
+.life .meter i {
+  border-radius: 12px;
+  background: var(--sea);
+  transform-origin: left;
+  animation: grow-x 0.7s var(--ease) both;
+}
+.life .tabs {
+  display: flex;
+  align-items: center;
+  background: var(--well);
+  border-radius: 999px;
+  padding: 3px;
+  gap: 2px;
+  width: fit-content;
+}
+.life .tabs button {
+  border-radius: 999px;
+  padding: 0.42em 0.8em;
+  font-size: max(11px, 0.88cqw);
+}
+.life .tabs button[aria-pressed="true"] {
+  color: white;
+  background: var(--deep);
+}
+.life .tabs button:hover:not([aria-pressed="true"]) {
+  background: var(--paper);
+}
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+}
+@keyframes lettering {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.spin {
+  animation: turn 1s linear infinite;
+}
+@media (max-width: 1000px) {
+  .scene {
+    padding: 0;
+    display: block;
+  }
+  .life {
+    width: 100%;
+    min-height: 100dvh;
+    border-radius: 0;
+  }
+  .workspace {
+    display: block;
+    padding: calc(16px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+      calc(100px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    font-size: 14px;
+  }
+  .life .tile {
+    padding: 18px;
+  }
+  .life h2 {
+    font-size: 17px;
+  }
+  .life small {
+    font-size: 12px;
+  }
+  .life .pill,
+  .life .tabs button {
+    font-size: 12px;
+  }
+  .life :is(button, select, .primary-button, .secondary-button, .pill) {
+    min-height: 44px;
+  }
+  .life .circle,
+  .life .icon-button {
+    width: 44px;
+  }
+  .life input:not([type="range"]) {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene *,
+  .scene *::before,
+  .scene *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (min-width: 1001px) {
+  /* A long library must not change the top of the rail relative to the viewport. */
+  .scene {
+    align-items: start;
+    padding-top: max(10px, calc((100dvh - min(52.49vw, 982.7px)) / 2));
+    padding-bottom: 10px;
+  }
+  .life {
+    margin: 0 auto;
+  }
+  .rail {
+    top: max(2.5cqw, calc((100dvh - 53.1cqw) / 2));
+  }
+}

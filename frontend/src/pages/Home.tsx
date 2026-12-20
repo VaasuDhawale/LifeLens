@@ -1,54 +1,126 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Check, Clock, File, FileImage, FileText, FolderOpen, Grid2X2, Layers3, List, Loader2, Moon, Plus, Search, Settings, ShieldCheck, Sparkles, Sun, Trash2, UploadCloud, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  Cpu,
+  FileText,
+  Grid2X2,
+  Image,
+  Laptop,
+  List,
+  Loader2,
+  Moon,
+  Plus,
+  Search,
+  Sun,
+  Trash2,
+  UploadCloud,
+  X,
+} from "lucide-react";
+import { Navigation, PageTransition, pages, type Page } from "../components/Workspace.tsx";
+import { Count, Overview, type Activity, type Entry } from "../components/Overview.tsx";
+import { Cards, Library, useBrowse, useSaved } from "../components/Library.tsx";
+import "./library.css";
 import { PreviewPanel } from "../components/PreviewPanel.tsx";
 import { DesktopMobileAccessCard } from "../components/DesktopMobileAccessCard.tsx";
 import { useDialogFocus } from "../hooks/useDialogFocus.ts";
 import { useBackendStatus } from "../hooks/useBackendStatus.ts";
 import { useSearch } from "../hooks/useSearch.ts";
-import { MAX_QUERY_LENGTH, getBackendCapabilities, getClusters, getPreviewUrl, indexPath, listFiles, removeFileFromIndex, searchVisualImage, searchVisualText, uploadFile, type BackendCapabilities, type FileCluster, type IndexedFile, type SearchMode, type SearchResult } from "../services/api.ts";
+import {
+  MAX_QUERY_LENGTH,
+  getBackendCapabilities,
+  getClusters,
+  getPreviewUrl,
+  indexPath,
+  listFiles,
+  removeFileFromIndex,
+  searchVisualImage,
+  searchVisualText,
+  uploadFile,
+  type BackendCapabilities,
+  type FileCluster,
+  type IndexedFile,
+  type SearchMode,
+  type SearchResult,
+} from "../services/api.ts";
 import "./dashboard.css";
 
 type Category = "all" | "document" | "image" | "other";
 type SortOrder = "default" | "name" | "reverse-name";
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-const categories: { id: Category; label: string; icon: typeof FileText; color: string }[] = [
-  { id: "all", label: "All files", icon: FolderOpen, color: "purple" },
-  { id: "document", label: "Documents", icon: FileText, color: "orange" },
-  { id: "image", label: "Images", icon: FileImage, color: "blue" },
-  { id: "other", label: "Other files", icon: File, color: "green" },
-];
-
-function categoryOf(type: string): Category {
-  if (type === "image") return "image";
-  if (["text", "pdf", "docx", "document"].includes(type)) return "document";
-  return "other";
-}
 
 function asResult(file: IndexedFile): SearchResult {
   const extension = file.file_name.split(".").pop()?.toLowerCase();
-  const type = file.file_type === "image" ? "image" : extension === "pdf" || extension === "docx" ? extension : file.file_type;
-  return { id: file.path, fileName: file.file_name, fileType: type, filePath: file.path, previewUrl: type === "image" ? getPreviewUrl(file.path) : null, score: null, snippet: "", metadata: file.metadata, matchExplanation: { matchedKeywords: [], filenameMatch: false, contentMatch: false, keywordScore: null, semanticSimilarity: null, finalScore: null, occurrenceCount: 0, searchMode: "", summary: "Indexed local file" } };
+  const type =
+    file.file_type === "image"
+      ? "image"
+      : extension === "pdf" || extension === "docx"
+        ? extension
+        : file.file_type;
+  return {
+    id: file.path,
+    fileName: file.file_name,
+    fileType: type,
+    filePath: file.path,
+    previewUrl: type === "image" ? getPreviewUrl(file.path) : null,
+    score: null,
+    snippet: "",
+    metadata: file.metadata,
+    matchExplanation: {
+      matchedKeywords: [],
+      filenameMatch: false,
+      contentMatch: false,
+      keywordScore: null,
+      semanticSimilarity: null,
+      finalScore: null,
+      occurrenceCount: 0,
+      searchMode: "",
+      summary: "Indexed local file",
+    },
+  };
 }
 
 export function Home() {
   const [darkMode, setDarkMode] = useState(() => {
-    try { return window.localStorage.getItem("lifelens-theme") === "dark"; }
-    catch { return false; }
+    try {
+      return window.localStorage.getItem("lifelens-theme") === "dark";
+    } catch {
+      return false;
+    }
   });
   useEffect(() => {
-    try { window.localStorage.setItem("lifelens-theme", darkMode ? "dark" : "light"); }
-    catch { /* The toggle still works for this session when storage is unavailable. */ }
+    try {
+      window.localStorage.setItem("lifelens-theme", darkMode ? "dark" : "light");
+    } catch {
+      /* The toggle still works for this session when storage is unavailable. */
+    }
   }, [darkMode]);
-  const [section, setSection] = useState<"search" | "collections" | "recent" | "settings">("search");
+
+  const [section, setSection] = useState<Page>("dashboard");
+  const browse = useBrowse();
+  const bookmarks = useSaved();
+  const [events, setEvents] = useState<Activity[]>([]);
+  const log = useCallback((page: Page, title: string, info: string, failed = false) => {
+    const time = Date.now();
+    setEvents((prior) => [{ page, title, info, time, failed }, ...prior].slice(0, 80));
+  }, []);
+  const [source, setSource] = useState("");
+  const [visualError, setVisualError] = useState("");
+  const [visualMode, setVisualMode] = useState<"visual" | "similar" | null>(null);
+  function go(next: Page) {
+    if (next !== section && ["library", "photos", "collections"].includes(next)) {
+      browse.reset();
+      if (next === "collections") browse.setGroup("Saved for later");
+    }
+    setSection(next);
+  }
   const [clusters, setClusters] = useState<FileCluster[]>([]);
   const [clusterLoading, setClusterLoading] = useState(false);
   const [clusterError, setClusterError] = useState("");
-  const [selectedCluster, setSelectedCluster] = useState<FileCluster | null>(null);
   const [category, setCategory] = useState<Category>("all");
   const [visualResults, setVisualResults] = useState<SearchResult[] | null>(null);
   const [visualLoading, setVisualLoading] = useState(false);
   const visualActive = visualLoading || visualResults !== null;
-  const search = useSearch(400, category === "all" ? [] : [category], section === "search" && !visualActive);
+  const search = useSearch(400, category === "all" ? [] : [category], !visualMode && !visualActive);
   const backend = useBackendStatus();
   const [capabilities, setCapabilities] = useState<BackendCapabilities | null>(null);
   const libraryEnabled = capabilities?.library === true;
@@ -76,9 +148,10 @@ export function Home() {
       setCapabilities(null);
     };
   }, [backend.online]);
+  const [listed, setListed] = useState(false);
   const [files, setFiles] = useState<IndexedFile[]>([]);
   const [libraryLoading, setLibraryLoading] = useState(false);
-  const [view, setView] = useState<"grid" | "list">("list");
+  const [view, setView] = useState<"grid" | "list">("grid");
   const [sort, setSort] = useState<SortOrder>("default");
   const [selected, setSelected] = useState<SearchResult | null>(null);
   const [manage, setManage] = useState(false);
@@ -100,6 +173,7 @@ export function Home() {
     if (!backend.online || !libraryEnabled) {
       setLibraryLoading(false);
       setFiles([]);
+      setListed(false);
       return;
     }
     const controller = new AbortController();
@@ -114,7 +188,10 @@ export function Home() {
         if (!next.files.length) break;
         all.push(...next.files);
       }
-      if (!controller.signal.aborted) setFiles(all);
+      if (!controller.signal.aborted) {
+        setFiles(all);
+        setListed(true);
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
         setLibraryError(error instanceof Error ? error.message : "Could not load files.");
@@ -123,65 +200,151 @@ export function Home() {
       if (!controller.signal.aborted) setLibraryLoading(false);
     }
   }, [backend.online, libraryEnabled]);
-  useEffect(() => { void refresh(); }, [refresh, backend.indexedFiles]);
-  useEffect(() => () => {
-    fileRefresh.current?.abort();
-    visualRequest.current?.abort();
-  }, []);
   useEffect(() => {
-    if (section !== "collections" || !backend.online) return;
+    void refresh();
+  }, [refresh, backend.indexedFiles]);
+  useEffect(
+    () => () => {
+      fileRefresh.current?.abort();
+      visualRequest.current?.abort();
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!["library", "photos", "collections"].includes(section) || !backend.online) return;
+    const request = new AbortController();
     let active = true;
-    setClusterLoading(true); setClusterError("");
-    getClusters().then(response => { if (active) setClusters(response.clusters); }).catch(error => { if (active) setClusterError(error instanceof Error ? error.message : "Unable to load collections."); }).finally(() => { if (active) setClusterLoading(false); });
-    return () => { active = false; };
+    setClusterLoading(true);
+    setClusterError("");
+    getClusters(request.signal)
+      .then((response) => {
+        if (active) setClusters(response.clusters);
+      })
+      .catch((error) => {
+        if (active) setClusterError(error instanceof Error ? error.message : "Unable to load collections.");
+      })
+      .finally(() => {
+        if (active) setClusterLoading(false);
+      });
+    return () => {
+      active = false;
+      request.abort();
+    };
   }, [section, backend.online, backend.indexedFiles]);
-  const sortedFiles = useMemo(() => [...files].sort((a, b) => (b.modified_at || "").localeCompare(a.modified_at || "")), [files]);
-  const searching = Boolean(search.currentQuery.trim());
-  const shown = useMemo(() => {
-    const source = visualResults ?? (searching ? search.results : sortedFiles.map(asResult));
-    const matches = source.filter(item => category === "all" || categoryOf(item.fileType) === category);
-    if (sort === "default") return matches;
-    const direction = sort === "name" ? 1 : -1;
-    return matches.sort((a, b) => direction * names.compare(a.fileName, b.fileName));
-  }, [category, search.results, searching, sort, sortedFiles, visualResults]);
-  const showingSearch = searching || visualActive;
-  const resultsLoading = visualLoading || (visualResults === null && (search.loading || search.isTyping));
-  const statusText = backend.checking ? "Connecting" : !backend.online ? "Offline" :
-    backend.indexingState === "running" || backend.indexingState === "paused" || !backend.indexAvailable ? backend.message : "Connected";
-  const displayError = fileError || (!showingSearch && libraryError) || (!visualActive && search.error);
-  const emptyTitle = !backend.online ? "Connect your local backend" :
-    showingSearch ? "No matching files found" :
-    capabilities && !libraryEnabled ? "File browsing is unavailable" :
-    backend.indexedFiles ? "No files in this category" : "Your library is ready";
-  const emptyMessage = !backend.online ? "Start the backend to see and search your files." :
-    showingSearch ? "Try a different query." :
-    capabilities && !libraryEnabled ? "You can still search indexed files and open Collections." :
-    backend.indexedFiles ? "Choose another file type or add files." : "Add files or index a folder to start searching.";
-  function count(id: Category): number | null {
-    if (!backend.online) return null;
-    if (id === "all") return backend.indexedFiles;
-    return libraryEnabled ? files.filter(file => categoryOf(file.file_type) === id).length : null;
-  }
 
+  const ready = listed && backend.online && libraryEnabled && !libraryError && !libraryLoading;
+  const sortedFiles = useMemo(
+    () => [...files].sort((a, b) => (b.modified_at || "").localeCompare(a.modified_at || "")),
+    [files],
+  );
+  function folder(path: string) {
+    const parent = path.split(/[\\/]/).slice(-2, -1)[0];
+    return /^file-[a-z0-9_-]{8}$/i.test(parent) ? "Uploads" : parent || "Computer";
+  }
+  function entry(result: SearchResult): Entry {
+    return {
+      id: result.filePath,
+      name: result.fileName,
+      type: result.fileType,
+      image: result.previewUrl,
+      source: folder(result.filePath),
+      open: () => setSelected(result),
+      ocr: result.metadata.ocr_indexed === true || result.metadata.content_source === "ocr",
+      detail: result.snippet || result.matchExplanation.summary,
+    };
+  }
+  const entries = useMemo(
+    () =>
+      sortedFiles.map((file) => ({
+        ...entry(asResult(file)),
+        modified: Date.parse(file.modified_at || ""),
+        detail: undefined,
+      })),
+    [sortedFiles],
+  );
+  const groups = useMemo(
+    () => clusters.map((group) => ({ title: group.title, ids: new Set(group.files.map((f) => f.path)) })),
+    [clusters],
+  );
+  const sources = useMemo(() => Array.from(new Set(entries.map((e) => e.source))).sort(), [entries]);
+  const shown = useMemo(() => {
+    const matches = (visualMode ? (visualResults ?? []) : search.results)
+      .map(entry)
+      .filter((f) => !source || f.source === source);
+    if (sort === "default") return matches;
+    return matches.sort((a, b) => (sort === "name" ? 1 : -1) * names.compare(a.name, b.name));
+  }, [visualResults, visualMode, search.results, source, sort]);
+  const waiting = visualMode ? visualLoading : search.isTyping || search.loading;
+  const error = visualMode ? visualError : search.error;
+  const submitted = visualMode
+    ? visualResults !== null
+    : !!search.currentQuery.trim() && search.status !== "idle";
+  const statusText = backend.checking ? "Connecting" : backend.message;
+  const counts = useMemo(() => {
+    const known = files.length > 0 && files.every((f) => typeof f.metadata.ocr_indexed === "boolean");
+    let text = 0,
+      visual = 0,
+      ocr = 0;
+    for (const { metadata: m } of files) {
+      if (m.text_indexed === true || ["text_extraction", "ocr"].includes(String(m.content_source))) text++;
+      if (m.visual_indexed === true || m.content_source === "clip_image") visual++;
+      if (m.ocr_indexed === true || m.content_source === "ocr") ocr++;
+    }
+    const percent = (n: number) => (ready && files.length ? Math.round((n * 100) / files.length) : null);
+    return {
+      coverage: [known || !visual ? percent(text) : null, percent(visual), known ? percent(ocr) : null],
+      models: [text, visual, ocr].map((n) => (ready && n ? "Indexed" : "Unknown")),
+    };
+  }, [ready, files]);
+  useEffect(() => {
+    if (!backend.checking)
+      log(
+        "devices",
+        backend.online ? "Local service connected" : "Local service offline",
+        "This computer",
+        !backend.online,
+      );
+  }, [backend.checking, backend.online, log]);
+  const lastSearch = useRef<SearchResult[] | null>(null);
+  useEffect(() => {
+    if (
+      !visualMode &&
+      !waiting &&
+      (search.status === "success" || search.status === "empty") &&
+      lastSearch.current !== search.results
+    ) {
+      lastSearch.current = search.results;
+      log("search", "Search complete", search.results.length + " results");
+    }
+  }, [visualMode, waiting, search.status, search.results, log]);
   async function perform(action: () => Promise<void>) {
-    setBusy(true); setNotice(""); setFileError("");
-    try { await action(); }
-    catch (error) { setFileError(error instanceof Error ? error.message : "Something went wrong."); }
-    finally {
+    setBusy(true);
+    setNotice("");
+    setFileError("");
+    try {
+      await action();
+      log("indexing", "Library updated", "Local indexing service");
+    } catch (error) {
+      log("indexing", "Index operation failed", "Check indexing details", true);
+      setFileError(error instanceof Error ? error.message : "Something went wrong.");
+    } finally {
       setBusy(false);
-      clearVisual();
+      if (visualMode) clearVisual();
       await Promise.all([refresh(), search.refreshSearch()]);
     }
   }
   async function handleUpload(event: React.ChangeEvent<HTMLInputElement>) {
-    const selectedFiles = Array.from(event.target.files || []); event.target.value = "";
+    const selectedFiles = Array.from(event.target.files || []);
+    event.target.value = "";
     if (!selectedFiles.length) return;
     await perform(async () => {
       let indexed = 0;
       const failures = [];
       for (const file of selectedFiles) {
-        try { await uploadFile(file); indexed += 1; }
-        catch (error) {
+        try {
+          await uploadFile(file);
+          indexed += 1;
+        } catch (error) {
           failures.push(`${file.name}: ${error instanceof Error ? error.message : "Upload failed."}`);
         }
       }
@@ -191,80 +354,547 @@ export function Home() {
       setNotice(`${indexed} file${indexed === 1 ? "" : "s"} indexed.`);
     });
   }
+
   function clearVisual() {
     visualRequest.current?.abort();
     setVisualResults(null);
     setVisualLoading(false);
+    setVisualError("");
+    setVisualLabel("");
   }
-
+  function chooseMode(mode: string) {
+    clearVisual();
+    setSource("");
+    if (mode === "visual" || mode === "similar") {
+      setVisualMode(mode);
+      setCategory("all");
+    } else {
+      setVisualMode(null);
+      search.setMode(mode as SearchMode);
+    }
+  }
   async function runVisual(action: (signal: AbortSignal) => Promise<SearchResult[]>, label: string) {
-    visualRequest.current?.abort();
+    clearVisual();
     const controller = new AbortController();
     visualRequest.current = controller;
     setVisualLoading(true);
-    setVisualResults(null);
-    setFileError("");
-    setCategory("image");
-    setView("grid");
-    setSort("default");
     setVisualLabel(label);
+    setSort("default");
     try {
       const results = await action(controller.signal);
-      if (!controller.signal.aborted) setVisualResults(results);
-    } catch (error) {
       if (!controller.signal.aborted) {
-        setVisualResults([]);
-        setFileError(error instanceof Error ? error.message : "Visual search failed.");
+        setVisualResults(results);
+        log("search", "Visual search complete", results.length + " results");
       }
+    } catch (e) {
+      if (!controller.signal.aborted)
+        setVisualError(e instanceof Error ? e.message : "Visual search failed.");
     } finally {
       if (!controller.signal.aborted) setVisualLoading(false);
     }
   }
+  const similar =
+    visualImageEnabled && backend.online
+      ? (item: Entry) => {
+          if (!item.image) return;
+          const image = item.image;
+          chooseMode("similar");
+          go("search");
+          void runVisual(async (signal) => {
+            const response = await fetch(image, { signal });
+            if (!response.ok) throw Error("Cannot open this image.");
+            const blob = await response.blob();
+            return searchVisualImage(new File([blob], item.name, { type: blob.type }), signal);
+          }, "Similar to " + item.name);
+        }
+      : undefined;
+  function submit() {
+    if (visualMode === "visual") {
+      void runVisual((signal) => searchVisualText(search.currentQuery.trim(), signal), "Image content");
+    } else if (!visualMode) void search.submitSearch();
+  }
 
-  return <main className={`dashboard${darkMode ? " theme-dark" : ""}`}>
-    <aside className="dash-sidebar">
-      <a className="dash-brand" href="#home"><span className="brand-mark"><Sparkles size={21}/></span><span>LifeLens <small>AI</small></span></a>
-      <p className="sidebar-label">WORKSPACE</p>
-      <nav className="dash-nav section-nav" aria-label="Main navigation">
-        {([{ id: "search", label: "Search", icon: Search }, { id: "collections", label: "Collections", icon: Layers3 }, { id: "recent", label: "Recent", icon: Clock }, { id: "settings", label: "Settings", icon: Settings }] as const).map(({ id, label, icon: Icon }) => <button key={id} className={section === id ? "active" : ""} aria-current={section === id ? "page" : undefined} onClick={() => { setSection(id); setSelectedCluster(null); }}><Icon size={19}/><span>{label}</span></button>)}
-      </nav>
-      <p className="sidebar-label category-label">FILE TYPES</p>
-      <nav className="dash-nav" aria-label="File categories">
-        {categories.map(({ id, label, icon: Icon }) => <button key={id} className={section === "search" && category === id ? "active" : ""} aria-pressed={section === "search" && category === id} onClick={() => { setCategory(id); if (id !== "image") clearVisual(); setSection("search"); }}><Icon size={19}/><span>{label}</span><span className="nav-count">{count(id)}</span></button>)}
-      </nav>
-      <div className="sidebar-bottom"><div className="privacy-icon"><ShieldCheck size={20}/></div><strong>Your space, your files</strong><p>Search your personal library, right from your computer.</p><span><span className={backend.online ? "status-dot online" : "status-dot"}/>{backend.checking ? "Connecting" : backend.online ? "Local backend connected" : "Backend offline"}</span></div>
-    </aside>
-    <div className="dash-main" id="home">
-      <header className="dash-header"><div className="mobile-brand"><span className="brand-mark"><Sparkles size={18}/></span> LifeLens AI</div><div className="breadcrumb">Workspace <span>/</span> <strong>My files</strong></div><div className="header-right"><span className="header-status" role="status"><span className={backend.indexAvailable ? "status-dot online" : "status-dot"}/>{statusText}</span><button className="theme-toggle" type="button" aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"} title={darkMode ? "Switch to light mode" : "Switch to dark mode"} onClick={() => setDarkMode(value => !value)}>{darkMode ? <Sun size={19}/> : <Moon size={19}/>}</button><button className="primary-button" onClick={() => setManage(true)}><Plus size={18}/> Add files</button></div></header>
-      <nav className="mobile-sections" aria-label="Main navigation">{(["search", "collections", "recent", "settings"] as const).map(item => <button key={item} className={section === item ? "active" : ""} aria-current={section === item ? "page" : undefined} onClick={() => { setSection(item); setSelectedCluster(null); }}>{item}</button>)}</nav>
-      <div className="dash-content">
-        {section === "search" ? <>
-        <div className="welcome-row"><div><p className="eyebrow">YOUR PERSONAL LIBRARY</p><h1>Everything, in its place<span>.</span></h1><p>Find the files you need, whenever you need them.</p></div><div className="welcome-art" aria-hidden="true"><div className="art-back"/><div className="art-file"><FileText size={34}/><i/><i/><i/></div><div className="art-folder"><FolderOpen size={33}/></div><span className="art-sparkle">✳</span></div></div>
-        <form className="dash-search" onSubmit={event => { event.preventDefault(); clearVisual(); void search.submitSearch(); }}><Search size={21}/><input ref={searchInputRef} aria-label="Search your files" maxLength={MAX_QUERY_LENGTH} placeholder="Search your files, notes, images..." value={search.currentQuery} onChange={event => { clearVisual(); setFileError(""); search.setCurrentQuery(event.target.value); }}/>{search.currentQuery && <button type="button" className="clear-search" aria-label="Clear search" onClick={() => { clearVisual(); setFileError(""); search.resetSearch(); }}><X size={17}/></button>}<button className="search-submit" type="submit" disabled={!searching}>Search</button></form>
-        <div className="visual-actions"><button className="secondary-button" disabled={!backend.online || !visualTextEnabled || visualLoading} title={capabilities && !visualTextEnabled ? "Image content search is unavailable on this backend." : undefined} onClick={() => { if (!search.currentQuery.trim()) { setFileError("Enter a description above to search image content."); searchInputRef.current?.focus(); return; } void runVisual(signal => searchVisualText(search.currentQuery.trim(), signal), `Visual results for “${search.currentQuery.trim()}”`); }}><FileImage size={16}/> Search image content</button><label className="secondary-button visual-upload" title={capabilities && !visualImageEnabled ? "Image matching is unavailable on this backend." : undefined}><UploadCloud size={16}/> Search by image<input aria-label="Search by image" type="file" accept="image/jpeg,image/png,image/webp,image/bmp,image/tiff,image/gif" disabled={!backend.online || !visualImageEnabled || visualLoading} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void runVisual(signal => searchVisualImage(file, signal), "Similar images"); }}/></label>{visualResults !== null && <button className="clear-search" onClick={clearVisual}>Clear visual search</button>}</div>
-        <div className="search-options"><span><Sparkles size={14}/> Search naturally, like “project notes”</span><div><label htmlFor="search-mode">Search mode</label><select id="search-mode" disabled={visualActive} value={search.mode} onChange={event => search.setMode(event.target.value as SearchMode)}><option value="hybrid">Hybrid</option><option value="exact">Exact</option><option value="keyword">Keyword</option><option value="semantic">Semantic</option></select>{search.mode !== "exact" && <label className="threshold" title="Minimum score for the selected text search mode. Higher values require a closer match.">Score threshold <input aria-label="Score threshold" type="range" disabled={visualActive} min="0" max="1" step="0.05" value={search.threshold} onChange={event => search.setThreshold(Number(event.target.value))}/>{search.threshold.toFixed(2)}</label>}</div></div>
-        <div className="section-heading"><div><p className="eyebrow">EXPLORE YOUR LIBRARY</p><h2>Browse by type</h2></div><span>{backend.indexedFiles} indexed files</span></div>
-        <div className="category-grid">{categories.map(({ id, label, icon: Icon, color }) => <button key={id} className={`category-card ${category === id ? "selected" : ""}`} aria-pressed={category === id} onClick={() => { setCategory(id); if (id !== "image") clearVisual(); }}><span className={`category-icon ${color}`}><Icon size={23}/></span><span><strong>{label}</strong><small>{count(id) !== null && <>{count(id)} {count(id) === 1 ? "file" : "files"}</>}</small></span><ArrowUpRight className="category-arrow" size={17}/></button>)}</div>
-        <div className="section-heading files-heading"><div><p className="eyebrow">{searching || visualResults !== null ? "YOUR SEARCH" : "YOUR LIBRARY"}</p><h2>{visualResults !== null ? visualLabel : searching ? "Search results" : "Recent files"}</h2><p>{visualResults !== null ? "Ranked by visual similarity" : searching ? `Results for “${search.currentQuery}”` : libraryEnabled ? "Your indexed files, ready to find." : "Search the index or browse Collections."}</p></div><div className="file-controls">
-          <select aria-label="Sort files" value={sort} onChange={event => setSort(event.target.value as SortOrder)}>
-            <option value="default">{showingSearch || visualLoading ? "Relevance" : "Recently modified"}</option>
-            <option value="name">Name A–Z</option>
-            <option value="reverse-name">Name Z–A</option>
-          </select>
-          <div className="view-controls"><button aria-label="List view" aria-pressed={view === "list"} className={view === "list" ? "active" : ""} onClick={() => setView("list")}><List size={18}/></button><button aria-label="Grid view" aria-pressed={view === "grid"} className={view === "grid" ? "active" : ""} onClick={() => setView("grid")}><Grid2X2 size={18}/></button></div></div></div>
-        {displayError && <div className="dash-alert" role="alert">{displayError}</div>}
-        {notice && <div className="dash-notice" role="status"><Check size={16}/>{notice}</div>}
-        <div className={`file-list ${view}`}>
-          {view === "list" && shown.length > 0 && <div className="file-list-header"><span>NAME</span><span>TYPE</span><span>LOCATION</span><span/></div>}
-          {resultsLoading || (!showingSearch && libraryLoading) ? <div className="empty-files" role="status"><Loader2 className="spin" size={24}/><strong>{resultsLoading ? "Searching your files" : "Loading your files"}</strong></div> : shown.length ? shown.map(item => { const Icon = categoryOf(item.fileType) === "image" ? FileImage : FileText; return <button key={item.id} className="file-row" onClick={() => setSelected(item)}>{view === "grid" && item.previewUrl && <img className="visual-thumbnail" src={item.previewUrl} alt="" loading="lazy"/>}<span className="file-name"><span className={`file-icon ${categoryOf(item.fileType) === "image" ? "blue" : "orange"}`}><Icon size={20}/></span><span><strong>{item.fileName}</strong><small>{visualResults !== null && item.score !== null ? `Visual similarity ${item.score.toFixed(2)}` : item.snippet || "Indexed local file"}</small></span></span><span className="file-type">{item.fileType.toUpperCase()}</span><span className="file-location">{item.filePath}</span><ArrowUpRight size={17} className="file-arrow"/></button>; }) : <div className="empty-files"><span className="empty-icon"><FolderOpen size={28}/></span><strong>{emptyTitle}</strong><p>{emptyMessage}</p>{backend.online && libraryEnabled && !searching && visualResults === null && <button className="secondary-button" onClick={() => setManage(true)}><Plus size={16}/>{backend.indexedFiles ? "Add files" : "Add your first files"}</button>}</div>}
-        </div>
-        </> : section === "collections" ? <section className="dashboard-page"><p className="eyebrow">YOUR LIBRARY</p><h1>Collections</h1><p>Related indexed files grouped by similarity.</p>{!backend.online ? <div className="section-empty">Start the backend to load your collections.</div> : clusterLoading ? <div className="section-empty"><Loader2 className="spin" size={20}/> Loading collections…</div> : clusterError ? <div className="dash-alert" role="alert">{clusterError}</div> : selectedCluster ? <><button className="secondary-button" onClick={() => setSelectedCluster(null)}>Back to collections</button><h2>{selectedCluster.title}</h2><div className="collection-files">{selectedCluster.files.map(file => <button key={file.path} onClick={() => setSelected(asResult({ ...file, indexed: true, size_bytes: null, modified_at: null }))}><FileText size={18}/><span>{file.file_name}</span><ArrowUpRight size={16}/></button>)}</div></> : clusters.length ? <div className="collection-grid">{clusters.map((cluster, index) => <button className="collection-card" key={`${cluster.title}-${index}`} onClick={() => setSelectedCluster(cluster)}><span className="category-icon purple"><Layers3 size={23}/></span><strong>{cluster.title}</strong><small>{cluster.size} related files</small><span>Open collection</span></button>)}</div> : <div className="section-empty">No collections yet. Index related files and they will appear here when similar groups are found.</div>}</section> : section === "recent" ? <section className="dashboard-page"><p className="eyebrow">YOUR LIBRARY</p><h1>Recent files</h1><p>Indexed files ordered by last modified date.</p>{!backend.online ? <div className="section-empty">Start the backend to see recent files.</div> : capabilities && !libraryEnabled ? <div className="section-empty">Recent files are unavailable on this backend. Use Search or Collections to find indexed files.</div> : libraryError ? <div className="dash-alert" role="alert">{libraryError}</div> : libraryLoading ? <div className="section-empty" role="status">Loading files…</div> : sortedFiles.length ? <div className="collection-files">{sortedFiles.map(file => <button key={file.path} onClick={() => setSelected(asResult(file))}><FileText size={18}/><span>{file.file_name}<small>{file.modified_at ? new Date(file.modified_at).toLocaleString() : "Date unavailable"}</small></span><ArrowUpRight size={16}/></button>)}</div> : <div className="section-empty">No indexed files yet. Add files to see them here.</div>}</section> : <section className="dashboard-page"><p className="eyebrow">PREFERENCES</p><h1>Settings</h1><p>Adjust how LifeLens searches your library in this session.</p><div className="settings-card"><label htmlFor="settings-mode"><strong>Search mode</strong><span>Choose how results are matched.</span></label><select id="settings-mode" value={search.mode} onChange={event => search.setMode(event.target.value as SearchMode)}><option value="hybrid">Hybrid</option><option value="exact">Exact</option><option value="keyword">Keyword</option><option value="semantic">Semantic</option></select></div><div className="settings-card"><label htmlFor="settings-threshold"><strong>Score threshold</strong><span>Higher values return stricter matches. Exact search ignores this setting.</span></label><div className="settings-range"><input id="settings-threshold" type="range" min="0" max="1" step="0.05" disabled={search.mode === "exact"} value={search.threshold} onChange={event => search.setThreshold(Number(event.target.value))}/><span>{search.threshold.toFixed(2)}</span></div></div><div className="settings-card"><div><strong>Backend connection</strong><span>{backend.message}</span></div><span className="header-status"><span className={backend.online ? "status-dot online" : "status-dot"}/>{backend.online ? "Connected" : "Offline"}</span></div></section>}
-        {section === "settings" && <div className="settings-card theme-settings"><div><strong>Appearance</strong><span>Choose a comfortable theme for this device.</span></div><button type="button" className="appearance-switch" role="switch" aria-checked={darkMode} onClick={() => setDarkMode(value => !value)}><span>{darkMode ? "Dark mode" : "Light mode"}</span><span className="switch-track" aria-hidden="true"><span /></span></button></div>}
-        {section === "settings" && <DesktopMobileAccessCard online={backend.online} />}
-        <footer className="dash-footer"><span><ShieldCheck size={15}/> Your files stay on your device</span><span>LifeLens AI · Personal search</span></footer>
+  return (
+    <main className={"life dashboard" + (darkMode ? " theme-dark" : "")}>
+      <div className="workspace">
+        <Navigation page={section} go={go} />
+        <PageTransition page={section}>
+          {section === "dashboard" ? (
+            <Overview
+              go={go}
+              files={entries}
+              libraryReady={ready}
+              openType={(i) => {
+                go(i === 4 ? "photos" : "library");
+                browse.reset(i);
+              }}
+              total={backend.indexAvailable ? backend.indexedFiles : null}
+              pending={backend.indexAvailable ? backend.pendingFiles : null}
+              status={statusText}
+              online={backend.online}
+              coverage={counts.coverage}
+              models={counts.models}
+              events={events}
+            />
+          ) : section === "search" ? (
+            <section>
+              <header className="section-head">
+                <div>
+                  <h1>Search</h1>
+                  <p className="subline">Find a phrase, describe an idea or match an image.</p>
+                </div>
+                <button className="pill" onClick={() => go("devices")}>
+                  <Laptop />
+                  {backend.online ? "This computer" : statusText}
+                </button>
+              </header>
+              <div className="tile search-box">
+                <form
+                  className="row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    submit();
+                  }}
+                >
+                  <Search />
+                  {visualMode === "similar" ? (
+                    <span className="cut">{visualLabel || "Choose a reference image"}</span>
+                  ) : (
+                    <input
+                      ref={searchInputRef}
+                      type="search"
+                      aria-label="Search your files"
+                      maxLength={MAX_QUERY_LENGTH}
+                      value={search.currentQuery}
+                      placeholder={visualMode ? "Describe a photo…" : "Search files, text or concepts…"}
+                      onChange={(e) => {
+                        clearVisual();
+                        search.setCurrentQuery(e.target.value);
+                      }}
+                    />
+                  )}
+                  {(search.currentQuery || visualActive) && (
+                    <button
+                      className="icon-button"
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => {
+                        clearVisual();
+                        search.resetSearch();
+                      }}
+                    >
+                      <X size={16} />
+                    </button>
+                  )}
+                  {visualMode !== "similar" && (
+                    <button
+                      type="submit"
+                      className="primary-button"
+                      disabled={
+                        !search.currentQuery.trim() || !backend.online || (!!visualMode && !visualTextEnabled)
+                      }
+                    >
+                      Search
+                    </button>
+                  )}
+                </form>
+                <div className="filters">
+                  <select
+                    id="search-mode"
+                    aria-label="Search mode"
+                    value={visualMode || search.mode}
+                    onChange={(e) => chooseMode(e.target.value)}
+                  >
+                    <option value="exact">Exact</option>
+                    <option value="keyword">Keyword</option>
+                    <option value="semantic">Semantic</option>
+                    <option value="hybrid">Hybrid</option>
+                    <option value="visual" disabled={!visualTextEnabled}>
+                      Visual
+                    </option>
+                    <option value="similar" disabled={!visualImageEnabled}>
+                      Similar image
+                    </option>
+                  </select>
+                  {!visualMode && search.mode !== "exact" && (
+                    <label className="row">
+                      Relevance{" "}
+                      <input
+                        aria-label="Score threshold"
+                        type="range"
+                        min="0"
+                        max="1"
+                        step=".05"
+                        value={search.threshold}
+                        onChange={(e) => search.setThreshold(Number(e.target.value))}
+                      />
+                      {search.threshold.toFixed(2)}
+                    </label>
+                  )}
+                  {!visualMode && (
+                    <select
+                      aria-label="Search file type"
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value as Category)}
+                    >
+                      <option value="all">All types</option>
+                      <option value="image">Images</option>
+                      <option value="document">Documents</option>
+                      <option value="other">Other</option>
+                    </select>
+                  )}
+                  <label className="secondary-button photo-upload">
+                    <Image size={17} /> Search by image
+                    <input
+                      type="file"
+                      aria-label="Search by image"
+                      disabled={!backend.online || !visualImageEnabled}
+                      accept="image/jpeg,image/png,image/webp,image/bmp,image/tiff,image/gif"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (file) {
+                          chooseMode("similar");
+                          void runVisual(
+                            (signal) => searchVisualImage(file, signal),
+                            "Similar to " + file.name,
+                          );
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+              <div className="section-head results-head">
+                <h2 role="status" key={visualMode || search.mode}>
+                  {waiting ? (
+                    "Searching…"
+                  ) : submitted && !error ? (
+                    <>
+                      <Count value={shown.length} /> {shown.length === 1 ? "result" : "results"}
+                    </>
+                  ) : (
+                    "Results"
+                  )}
+                </h2>
+                <div className="filters">
+                  <select
+                    aria-label="Result source"
+                    value={source}
+                    onChange={(e) => setSource(e.target.value)}
+                  >
+                    <option value="">All folders</option>
+                    {sources.map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Sort files"
+                    value={sort}
+                    onChange={(e) => setSort(e.target.value as SortOrder)}
+                  >
+                    <option value="default">Relevance</option>
+                    <option value="name">Name A–Z</option>
+                    <option value="reverse-name">Name Z–A</option>
+                  </select>
+                  <button
+                    className="circle"
+                    aria-label={view === "grid" ? "List view" : "Grid view"}
+                    onClick={() => setView(view === "grid" ? "list" : "grid")}
+                  >
+                    {view === "grid" ? <List /> : <Grid2X2 />}
+                  </button>
+                </div>
+              </div>
+              {error ? (
+                <p className="warning" role="alert">
+                  {error}
+                </p>
+              ) : !backend.online ? (
+                <p className="blank">
+                  {backend.checking ? "Connecting…" : "Start the local service to search this computer."}
+                </p>
+              ) : waiting ? (
+                <div className="blank">
+                  <Loader2 className="spin mx-auto" />
+                </div>
+              ) : !submitted || !shown.length ? (
+                <p className="blank">
+                  {submitted
+                    ? "No matches. Try another query or filter."
+                    : visualMode === "similar"
+                      ? "Select an image above to find similar photos."
+                      : "Your matches will appear here."}
+                </p>
+              ) : (
+                <Cards
+                  key={source + sort + category}
+                  items={shown}
+                  list={view === "list"}
+                  similar={similar}
+                  bookmarks={bookmarks}
+                />
+              )}
+            </section>
+          ) : section === "library" || section === "collections" || section === "photos" ? (
+            <Library
+              mode={section}
+              files={entries}
+              groups={groups}
+              state={browse}
+              bookmarks={bookmarks}
+              similar={similar}
+              message={
+                !backend.online
+                  ? statusText
+                  : libraryError ||
+                    clusterError ||
+                    (libraryLoading || clusterLoading
+                      ? "Loading library…"
+                      : !libraryEnabled
+                        ? "Library unavailable on this service."
+                        : "")
+              }
+            />
+          ) : (
+            <section className="controls-page">
+              <header className="section-head">
+                <h1>{pages[section][0]}</h1>
+                <span>{statusText}</span>
+              </header>
+              {section === "devices" && <DesktopMobileAccessCard online={backend.online} />}
+              {section === "indexing" && (
+                <>
+                  <div className="settings-card">
+                    <div>
+                      <h2>Local index</h2>
+                      <p className="subline">
+                        {statusText} ·{" "}
+                        {backend.indexAvailable ? backend.pendingFiles + " pending" : "Status unavailable"}
+                      </p>
+                    </div>
+                    <button className="primary-button" onClick={() => setManage(true)}>
+                      <Plus size={18} /> Add files
+                    </button>
+                  </div>
+                  <div className="settings-card">
+                    <div>
+                      <h2>Indexed library</h2>
+                      <p className="subline">
+                        {ready ? files.length + " files" : libraryError || "Waiting for library"}
+                      </p>
+                    </div>
+                    <button
+                      className="secondary-button"
+                      disabled={!libraryEnabled || libraryLoading}
+                      onClick={() => void refresh()}
+                    >
+                      Refresh files
+                    </button>
+                  </div>
+                  {events
+                    .filter((e) => e.page === "indexing")
+                    .map((e, i) => (
+                      <p key={i} className="settings-card">
+                        {e.title} · {new Date(e.time).toLocaleString()}
+                      </p>
+                    ))}
+                </>
+              )}
+              {section === "models" && (
+                <>
+                  <div className="tile dark-panel model-header">
+                    <Cpu />
+                    <h2>Local AI models</h2>
+                    <small>
+                      Desktop models run in the local service. Index records show prior use. Live model
+                      installation and offline readiness are unavailable through this API.
+                    </small>
+                  </div>
+                  {["Text embeddings", "Visual embeddings", "OCR"].map((name, i) => (
+                    <div className="settings-card" key={name}>
+                      <div>
+                        <h2>{name}</h2>
+                        <p className="subline">
+                          {counts.models[i]} ·{" "}
+                          {counts.coverage[i] === null
+                            ? "Coverage unavailable"
+                            : counts.coverage[i] + "% of files in this index"}
+                        </p>
+                      </div>
+                      <button
+                        className="secondary-button"
+                        disabled={i === 1 && !visualTextEnabled}
+                        onClick={() => {
+                          if (i === 2) go("indexing");
+                          else {
+                            chooseMode(i === 1 ? "visual" : "semantic");
+                            go("search");
+                          }
+                        }}
+                      >
+                        {["Try semantic search", "Try visual search", "Index files"][i]}{" "}
+                        <ArrowUpRight size={16} />
+                      </button>
+                    </div>
+                  ))}
+                  <p className="muted">
+                    A file can be in several indexes. OCR counts images with recognized text. Older services
+                    may omit coverage.
+                  </p>
+                </>
+              )}
+              {section === "settings" && (
+                <>
+                  <div className="settings-card">
+                    <div>
+                      <h2>Appearance</h2>
+                      <p className="subline">Motion follows your device’s accessibility setting.</p>
+                    </div>
+                    <button
+                      className="secondary-button"
+                      role="switch"
+                      aria-checked={darkMode}
+                      onClick={() => setDarkMode((v) => !v)}
+                    >
+                      {darkMode ? <Moon size={18} /> : <Sun size={18} />} Dark mode
+                    </button>
+                  </div>
+                  <div className="settings-card">
+                    <h2>Mobile access</h2>
+                    <button className="primary-button" onClick={() => go("devices")}>
+                      Manage devices
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+        </PageTransition>
       </div>
-    </div>
-    {manage && <div className="manage-overlay" onMouseDown={event => { if (event.target === event.currentTarget) closeManage(); }}><section ref={manageDialog} tabIndex={-1} className="manage-dialog" role="dialog" aria-modal="true" aria-labelledby="manage-title"><div className="manage-heading"><div><p className="eyebrow">BUILD YOUR LIBRARY</p><h2 id="manage-title">Add files to LifeLens</h2></div><button className="icon-button" onClick={closeManage} data-dialog-initial-focus aria-label="Close"><X size={20}/></button></div><p>{uploadEnabled ? "Upload files or index an existing folder on this computer." : "Enter a local file or folder path to index it on this computer."}</p>{uploadEnabled && <><label className={`upload-area ${!backend.online || busy ? "disabled" : ""}`}><UploadCloud size={26}/><strong>Choose files to upload</strong><span>Documents, images, PDFs and notes</span><input type="file" multiple disabled={!backend.online || busy} onChange={handleUpload}/></label><div className="or-divider">OR INDEX A LOCAL PATH</div></>}<form className="path-form" onSubmit={event => { event.preventDefault(); if (!path.trim()) return; void perform(async () => { const response = await indexPath(path.trim()); setNotice(response.status === "completed" ? `Indexed ${response.summary.indexed_files} files and encountered ${response.summary.failed_files} failures.` : "Index request accepted."); setPath(""); }); }}><input value={path} onChange={event => setPath(event.target.value)} placeholder="C:\\path\\to\\folder" aria-label="Local file or folder path"/><button className="primary-button" disabled={!backend.online || busy || !path.trim()}>{busy ? <Loader2 className="spin" size={17}/> : <Plus size={17}/>} Index path</button></form>{backend.indexingState === "running" && <p className="dialog-notice" role="status">{backend.message}</p>}{fileError && <p className="dialog-error" role="alert">{fileError}</p>}{notice && <p className="dialog-notice" role="status">{notice}</p>}{libraryEnabled && <div className="manage-files"><div><strong>Indexed files</strong><span>{files.length} files</span></div><div className="manage-file-list">{sortedFiles.map(file => <div className="manage-file" key={file.path}><FileText size={17}/><span title={file.path}>{file.file_name}</span>{removalEnabled && <button disabled={busy} aria-label={`Remove ${file.file_name} from index`} onClick={() => void perform(async () => { await removeFileFromIndex(file.path); setNotice(`${file.file_name} removed from the index.`); })}><Trash2 size={16}/></button>}</div>)}</div></div>}{removalEnabled && <p className="manage-note">Removing a file from the index keeps the original on your device.</p>}</section></div>}
-    <PreviewPanel result={selected} onClose={closePreview}/>
-  </main>;
+      {manage && (
+        <div
+          className="manage-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeManage();
+          }}
+        >
+          <section
+            ref={manageDialog}
+            tabIndex={-1}
+            className="manage-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="manage-title"
+          >
+            <div className="manage-heading">
+              <div>
+                <p className="eyebrow">BUILD YOUR LIBRARY</p>
+                <h2 id="manage-title">Add files to LifeLens</h2>
+              </div>
+              <button
+                className="icon-button"
+                onClick={closeManage}
+                data-dialog-initial-focus
+                aria-label="Close"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <p>
+              {uploadEnabled
+                ? "Upload files or index an existing folder on this computer."
+                : "Enter a local file or folder path to index it on this computer."}
+            </p>
+            {uploadEnabled && (
+              <>
+                <label className={`upload-area ${!backend.online || busy ? "disabled" : ""}`}>
+                  <UploadCloud size={26} />
+                  <strong>Choose files to upload</strong>
+                  <span>Documents, images, PDFs and notes</span>
+                  <input type="file" multiple disabled={!backend.online || busy} onChange={handleUpload} />
+                </label>
+                <div className="or-divider">OR INDEX A LOCAL PATH</div>
+              </>
+            )}
+            <form
+              className="path-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!path.trim()) return;
+                void perform(async () => {
+                  const response = await indexPath(path.trim());
+                  setNotice(
+                    response.status === "completed"
+                      ? `Indexed ${response.summary.indexed_files} files and encountered ${response.summary.failed_files} failures.`
+                      : "Index request accepted.",
+                  );
+                  setPath("");
+                });
+              }}
+            >
+              <input
+                value={path}
+                onChange={(event) => setPath(event.target.value)}
+                placeholder="C:\\path\\to\\folder"
+                aria-label="Local file or folder path"
+              />
+              <button className="primary-button" disabled={!backend.online || busy || !path.trim()}>
+                {busy ? <Loader2 className="spin" size={17} /> : <Plus size={17} />} Index path
+              </button>
+            </form>
+            {backend.indexingState === "running" && (
+              <p className="dialog-notice" role="status">
+                {backend.message}
+              </p>
+            )}
+            {fileError && (
+              <p className="dialog-error" role="alert">
+                {fileError}
+              </p>
+            )}
+            {notice && (
+              <p className="dialog-notice" role="status">
+                {notice}
+              </p>
+            )}
+            {libraryEnabled && (
+              <div className="manage-files">
+                <div>
+                  <strong>Indexed files</strong>
+                  <span>{files.length} files</span>
+                </div>
+                <div className="manage-file-list">
+                  {sortedFiles.map((file) => (
+                    <div className="manage-file" key={file.path}>
+                      <FileText size={17} />
+                      <span title={file.path}>{file.file_name}</span>
+                      {removalEnabled && (
+                        <button
+                          disabled={busy}
+                          aria-label={`Remove ${file.file_name} from index`}
+                          onClick={() =>
+                            void perform(async () => {
+                              await removeFileFromIndex(file.path);
+                              setNotice(`${file.file_name} removed from the index.`);
+                            })
+                          }
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {removalEnabled && (
+              <p className="manage-note">Removing a file from the index keeps the original on your device.</p>
+            )}
+          </section>
+        </div>
+      )}
+      <PreviewPanel result={selected} onClose={closePreview} />
+    </main>
+  );
 }

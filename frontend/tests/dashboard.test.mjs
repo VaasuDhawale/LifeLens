@@ -35,23 +35,58 @@ function installWindow(t) {
   t.after(() => delete globalThis.window);
 }
 
-test("the React entry point renders the restored dashboard and real search controls", () => {
+test("dashboard exposes nine pages, live status and a separate search action", () => {
   const markup = renderToStaticMarkup(createElement(App));
-  assert.match(markup, /Everything, in its place/);
-  assert.match(markup, /aria-label="Search your files" maxLength="500"/);
-  assert.match(markup, /<option value="exact">Exact<\/option>/);
-  assert.match(markup, /aria-label="Sort files"/);
-  assert.match(markup, /aria-label="Search by image"[^>]+disabled/);
+  assert.match(markup, /Find anything\. <em>Remember<\/em> everything\./);
+  for (const label of [
+    "Dashboard",
+    "Search",
+    "Library",
+    "Photos",
+    "Collections",
+    "Devices",
+    "Indexing",
+    "AI Models",
+    "Settings",
+  ]) {
+    assert.ok(markup.includes('aria-label="' + label + '"'), label);
+  }
+  assert.match(markup, /Search files/);
   assert.match(markup, /Connecting/);
+  assert.match(markup, /No activity recorded/);
+  assert.doesNotMatch(markup, /Search your files/);
+});
+
+test("library groups office documents and photos without overwriting a real image type", async () => {
+  const { kind } = await server.ssrLoadModule("/src/components/Overview.tsx");
+  assert.deepEqual(
+    ["a.PDF", "b.docx", "c.PPTX", "d.xlsx", "e.JPEG", "other.bin"].map((n) => kind(n, "file")),
+    [0, 1, 2, 3, 4, 5],
+  );
+  assert.equal(kind("extensionless", "image"), 4);
+});
+
+test("results and preview controls render directly in the file grid", async () => {
+  const { Cards } = await server.ssrLoadModule("/src/components/Library.tsx");
+  const markup = renderToStaticMarkup(
+    createElement(Cards, {
+      items: [{ id: "a", name: "test.pdf", type: "pdf", source: "Computer" }],
+      bookmarks: { saved: new Set(["a"]), temporary: false },
+    }),
+  );
+  assert.match(markup, /aria-label="Preview test.pdf"/);
+  assert.match(markup, /aria-pressed="true"/);
 });
 
 test("search sends the original Unicode query, mode, threshold and category", async (t) => {
   installWindow(t);
-  const request = t.mock.method(globalThis, "fetch", async () => Response.json({
-    query: "\u732b",
-    results: [],
-    count: 0,
-  }));
+  const request = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      query: "\u732b",
+      results: [],
+      count: 0,
+    }),
+  );
 
   await api.searchFiles("\u732b", undefined, 0.65, "keyword", 24, ["document"]);
 

@@ -102,7 +102,7 @@ export function DesktopMobileAccessCard({ online }: { online: boolean }) {
               : "Connect backend to manage mobile pairing."}
           </span>
         </div>
-        <button type="button" className="secondary-button" onClick={() => void refresh()}>
+        <button type="button" className="secondary-button" disabled={!online} onClick={() => void refresh()}>
           <RefreshCw size={14} /> Refresh
         </button>
       </div>
@@ -110,7 +110,7 @@ export function DesktopMobileAccessCard({ online }: { online: boolean }) {
       {online && (
         <>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-            <button type="button" className="secondary-button" onClick={() => void handleCreateChallenge()}>
+            <button type="button" className="secondary-button" disabled={!status?.enabled} onClick={() => void handleCreateChallenge()}>
               <Smartphone size={14} /> Pair New Device
             </button>
             {challenge && (
@@ -143,7 +143,7 @@ export function DesktopMobileAccessCard({ online }: { online: boolean }) {
               aria-label="Share folder path with mobile"
               style={{ flex: 1 }}
             />
-            <button type="button" className="secondary-button" onClick={() => void handleAddFolder()}>
+            <button type="button" className="secondary-button" disabled={!folderPath.trim()} onClick={() => void handleAddFolder()}>
               <ShieldCheck size={14} /> Share Folder
             </button>
           </div>
@@ -151,7 +151,7 @@ export function DesktopMobileAccessCard({ online }: { online: boolean }) {
           {sharedSources.map((s) => (
             <div key={s.source_id} style={{ display: "flex", justifyContent: "space-between", fontSize: "0.82rem" }}>
               <span>{s.display_name} ({s.root_path})</span>
-              <button type="button" className="secondary-button" onClick={() => void handleRemoveFolder(s.source_id)}>
+              <button type="button" className="secondary-button" aria-label={"Stop sharing "+s.display_name} onClick={() => void handleRemoveFolder(s.source_id)}>
                 <Trash2 size={13} />
               </button>
             </div>
