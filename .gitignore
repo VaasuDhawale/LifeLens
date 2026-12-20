@@ -86,3 +86,8 @@ Desktop.ini
 *.swo
 *.bak
 scratch/
+
+# Private Dashboard V22 reference and capture evidence
+/1000256295.mp4
+/docs/Dashboard-V22/reference-comparison/*
+!/docs/Dashboard-V22/reference-comparison/NOTES.md
