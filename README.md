@@ -55,9 +55,24 @@ The dashboard uses React, TypeScript, Vite and Tailwind CSS. The Python backend 
 
 ## Desktop setup
 
+### One-command Windows installer (recommended)
+
+> **Note:** The one-command installer below works **only after** a release (`LifeLens-Setup.exe`, `SHA256SUMS.txt`, and `install.ps1`) has been published to [`VaasuDhawale/LifeLens-Releases`](https://github.com/VaasuDhawale/LifeLens-Releases/releases).
+
+Open **Windows PowerShell** (no Administrator rights, Python, or Node.js required) and run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "iwr -UseBasicParsing 'https://github.com/VaasuDhawale/LifeLens-Releases/releases/latest/download/install.ps1' | iex"
+```
+
+This downloads `LifeLens-Setup.exe` and `SHA256SUMS.txt`, verifies the SHA-256 checksum, installs LifeLens per-user into `%LOCALAPPDATA%\Programs\LifeLens`, launches the app, and removes temporary files. See [INSTALLATION-GUIDE.md](release/windows/install.ps1) and `docs/Desktop-Production/` for details.
+
+<details>
+<summary>Developer setup from source</summary>
+
 The commands below use Windows PowerShell, Python 3.12 and Node.js 22.12+ with npm. Install Tesseract separately for OCR.
 
-### 1. Install dependencies
+#### 1. Install dependencies
 
 ```powershell
 git clone https://github.com/VaasuDhawale/LifeLens.git
@@ -68,7 +83,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 npm.cmd --prefix frontend ci
 ```
 
-### 2. Configure local search
+#### 2. Configure local search
 
 Use [the example configuration](.env.example) as a reference. Keep your local `.env` private.
 
@@ -76,7 +91,7 @@ Use [the example configuration](.env.example) as a reference. Keep your local `.
 - **OCR** — Set `TESSERACT_CMD` if Tesseract is outside your system path. The default language is English. Install matching language data before changing `OCR_LANGUAGE`.
 - **Folders** — Add only the folders you want the manual indexing API to access to `INDEX_ALLOWED_ROOTS`. Configure `WATCH_DIRECTORIES` separately for automatic updates.
 
-### 3. Start the application
+#### 3. Start the application
 
 Open two PowerShell terminals in the cloned repository. In the first, start the API.
 
@@ -92,11 +107,13 @@ npm.cmd --prefix frontend run dev
 
 Open [LifeLens](http://127.0.0.1:5173). Vite proxies API requests to port 8000. If startup fails, check whether ports 5173 and 8000 are available.
 
-### 4. Try a search
+#### 4. Try a search
 
 Create a small text file containing `Goa trip itinerary`, upload it through the dashboard and wait for indexing to finish. Search for `Goa trip` in Exact mode. Open the result to check the matching text. Then try `Goa itinerary` in Keyword mode to see how word order affects retrieval.
 
 For bulk indexing, run `.\.venv\Scripts\python.exe index_files.py "C:\Path\To\Folder"` from the repository root. The default index location is `database/faiss/`.
+
+</details>
 
 ## Search API
 

@@ -16,6 +16,7 @@ import {
   UploadCloud,
   X,
 } from "lucide-react";
+import { windowsApp, WindowsPanel, WindowsStatusBar } from "../components/WindowsPanel.tsx";
 import { Navigation, PageTransition, pages, type Page } from "../components/Workspace.tsx";
 import { Count, Overview, type Activity, type Entry } from "../components/Overview.tsx";
 import { Cards, Library, useBrowse, useSaved } from "../components/Library.tsx";
@@ -250,7 +251,7 @@ export function Home() {
       source: folder(result.filePath),
       open: () => setSelected(result),
       ocr: result.metadata.ocr_indexed === true || result.metadata.content_source === "ocr",
-      detail: result.snippet || result.matchExplanation.summary,
+      detail: Array.isArray(result.metadata.locations) && result.metadata.locations.length>1 ? "Found in "+result.metadata.locations.length+" locations" : result.snippet || result.matchExplanation.summary,
     };
   }
   const entries = useMemo(
@@ -419,6 +420,7 @@ export function Home() {
       <div className="workspace">
         <Navigation page={section} go={go} />
         <PageTransition page={section}>
+          {windowsApp && <WindowsStatusBar />}
           {section === "dashboard" ? (
             <Overview
               go={go}
@@ -662,8 +664,9 @@ export function Home() {
                 <h1>{pages[section][0]}</h1>
                 <span>{statusText}</span>
               </header>
-              {section === "devices" && <DesktopMobileAccessCard online={backend.online} />}
-              {section === "indexing" && (
+              {windowsApp && <WindowsPanel page={section} />}
+              {!windowsApp && section === "devices" && <DesktopMobileAccessCard online={backend.online} />}
+              {!windowsApp && section === "indexing" && (
                 <>
                   <div className="settings-card">
                     <div>
@@ -701,7 +704,7 @@ export function Home() {
                     ))}
                 </>
               )}
-              {section === "models" && (
+              {!windowsApp && section === "models" && (
                 <>
                   <div className="tile dark-panel model-header">
                     <Cpu />

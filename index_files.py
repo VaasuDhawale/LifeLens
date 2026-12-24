@@ -9,9 +9,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "folder",
-        nargs="?",
-        default="test_data",
-        help="Folder to scan. Defaults to test_data/.",
+        help="Choose a local folder to scan.",
     )
     parser.add_argument(
         "--index-dir",

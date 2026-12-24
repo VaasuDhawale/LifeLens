@@ -9,7 +9,7 @@
 | **npm** | `11.12.1` | Used for Capacitor 6 installation & Vite builds |
 | **Java / JDK** | OpenJDK `17.0.18` (`C:\Program Files\Eclipse Adoptium\jdk-17.0.18.8-hotspot`) | Compatible with Capacitor 6 + AGP 8.2.1 + Kotlin 1.9.24 |
 | **Android Studio** | Installed at `C:\Program Files\Android\Android Studio` | — |
-| **Android SDK** | `C:\Users\prana\AppData\Local\Android\Sdk` | `platforms: android-36, android-36.1`; `build-tools: 35.0.0, 36.1.0, 37.0.0`; `platform-tools`, `cmdline-tools`, `emulator`, `ndk`, `cmake` |
+| **Android SDK** | `%USERPROFILE%\AppData\Local\Android\Sdk` | `platforms: android-36, android-36.1`; `build-tools: 35.0.0, 36.1.0, 37.0.0`; `platform-tools`, `cmdline-tools`, `emulator`, `ndk`, `cmake` |
 | **ADB / Devices** | `adb.exe` available in `platform-tools` | `0` physical devices attached; `0` AVDs configured (`emulator -list-avds` empty) |
 
 ## Configuration Notes

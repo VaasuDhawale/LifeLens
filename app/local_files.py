@@ -46,7 +46,6 @@ def permitted_index_path(
 ) -> Path:
     path = request_path(value)
     roots = (
-        request_path("test_data"),
         upload_directory(settings),
         *(request_path(root) for root in scan_directories),
         *(request_path(root) for root in settings.index_allowed_roots),

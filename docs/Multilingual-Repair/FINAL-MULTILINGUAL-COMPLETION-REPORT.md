@@ -55,5 +55,5 @@
 
 ## 3. Concrete Limitations & Next Steps
 
-1. **Scanned PDF OCR:** Scanned PDFs like `CBE माहे ऑक्टोबर २५.pdf` contain zero digital text. OCR requires installing the Tesseract OCR executable and downloading the Devanagari language pack (`mar.traineddata`, `hin.traineddata`).
+1. **Scanned PDF OCR:** Scanned PDFs like `[private fixture].pdf` contain zero digital text. OCR requires installing the Tesseract OCR executable and downloading the Devanagari language pack (`mar.traineddata`, `hin.traineddata`).
 2. **True Cross-Lingual English $\leftrightarrow$ Indic Retrieval:** The current text embedding model (`all-MiniLM-L6-v2`) is English-focused. While monolingual Indic similarity works, cross-lingual vector alignment (e.g. English query finding Marathi notes) requires switching to `bge-m3` or `paraphrase-multilingual-MiniLM-L12-v2` in an environment permitted to download the model weights.

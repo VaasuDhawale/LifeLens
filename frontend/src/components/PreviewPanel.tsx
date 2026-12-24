@@ -91,6 +91,10 @@ export const PreviewPanel = memo(function PreviewPanel({ result, onClose }: Prev
             <PreviewHeader result={result} onClose={onClose} />
             <div className="min-h-0 flex-1 overflow-y-auto">
               <PreviewSurface result={result} />
+              {Array.isArray(result.metadata.locations) && result.metadata.locations.length>1 && (
+                <details className="p-4 text-white"><summary>Found in {result.metadata.locations.length} locations</summary>
+                {result.metadata.locations.map((path:string)=><p className="break-all text-xs" key={path}>{path}</p>)}</details>
+              )}
               <PanelBody result={result} />
             </div>
           </motion.aside>
@@ -129,7 +133,7 @@ function PreviewHeader({ result, onClose }: { result: SearchResult; onClose: () 
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        {canPreview && <motion.a
+        {canPreview && import.meta.env.MODE !== "windows" && <motion.a
           className="flex min-h-10 items-center gap-2 rounded-lg border border-aura-mint/25 bg-aura-mint/10 px-3 py-2 text-xs font-semibold text-aura-mint transition hover:bg-aura-mint hover:text-ink-950"
           href={openUrl}
           target="_blank"

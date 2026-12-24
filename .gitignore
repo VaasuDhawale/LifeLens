@@ -91,3 +91,23 @@ scratch/
 /1000256295.mp4
 /docs/Dashboard-V22/reference-comparison/*
 !/docs/Dashboard-V22/reference-comparison/NOTES.md
+
+# Private inputs and generated desktop state
+/test_data/
+/.restore-backup-*/
+/.ui-before-switch-*/
+*.npz
+*.sqlite*
+*.db
+*.db-*
+*.pkl
+*.traineddata
+*.safetensors
+*.onnx
+*.apk
+*.mp4
+*.jsonl
+/uploads/
+/thumbnails/
+/desktop/out/
+

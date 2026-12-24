@@ -1,3 +1,4 @@
+import { DesktopGate } from "./components/WindowsPanel.tsx";
 import { MotionConfig } from "framer-motion";
 import { MobileShell } from "./components/MobileShell.tsx";
 import { Launch } from "./components/Workspace.tsx";
@@ -11,7 +12,7 @@ import "./pages/mobile.css";
 export default function App() {
   return (
     <MotionConfig reducedMotion="user">
-      <Launch>{isAndroidNative() ? <MobileShell /> : <Home />}</Launch>
+      <Launch>{isAndroidNative() ? <MobileShell /> : <DesktopGate><Home /></DesktopGate>}</Launch>
     </MotionConfig>
   );
 }

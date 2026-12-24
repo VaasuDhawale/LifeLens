@@ -1,3 +1,4 @@
+import { desktopAction, windowsApp } from "./WindowsPanel.tsx";
 import { useMemo, useState } from "react";
 import { ArrowUpRight, Bookmark, Folder, Grid2X2, List, ScanSearch, Search } from "lucide-react";
 import { kind, Thumbnail, types, type Entry } from "./Overview.tsx";
@@ -5,7 +6,7 @@ import { kind, Thumbnail, types, type Entry } from "./Overview.tsx";
 export function useSaved() {
   const [saved, update] = useState<Set<string>>(() => {
     try {
-      return new Set(JSON.parse(localStorage.getItem("lifelens-saved") || "[]"));
+      return new Set(JSON.parse((windowsApp ? sessionStorage : localStorage).getItem("lifelens-saved") || "[]"));
     } catch {
       return new Set();
     }
@@ -14,7 +15,12 @@ export function useSaved() {
   function persist(next: Set<string>) {
     update(next);
     try {
-      localStorage.setItem("lifelens-saved", JSON.stringify([...next]));
+      if (windowsApp) {
+        sessionStorage.setItem("lifelens-saved",JSON.stringify([...next]));
+        for (const id of new Set([...saved,...next])) {
+          if (saved.has(id)!==next.has(id)) void desktopAction(next.has(id)?"save":"unsave",id).catch(()=>setTemporary(true));
+        }
+      } else localStorage.setItem("lifelens-saved", JSON.stringify([...next]));
       setTemporary(false);
     } catch {
       setTemporary(true);

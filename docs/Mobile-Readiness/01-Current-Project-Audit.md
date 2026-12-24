@@ -2,8 +2,8 @@
 
 **Workspace Verified:** `P:\New project 2`  
 **Git Branch & HEAD:** `main` at `d22d397` (`chore: remove legacy UI and refresh LifeLens screenshots`)  
-**Git Worktrees:** Single primary worktree at `P:/New project 2`  
-**Untracked Local Files Preserved:** `docs/assets/linkedin_banner.png`, `test_data/CAR_T_Cell_Therapy_Review_Article.docx`
+**Git Worktrees:** Single primary worktree at `<project-root>`  
+**Untracked Local Files Preserved:** `docs/assets/linkedin_banner.png`, `test_data/[private fixture].docx`
 
 ## 1. Existing Implementation & Prior Repair Verification
 Prior repairs documented in `docs/Project-Repair/FINAL-PROJECT-REPAIR-REPORT.md` were verified against the live codebase:

@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$Tag = "v1.0.0-beta",
     [string]$Title = "LifeLens AI v1.0.0 — Android Beta",

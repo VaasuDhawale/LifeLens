@@ -41,12 +41,7 @@ class FileIndexingConfig:
     """Configuration for local file indexing."""
 
     index_dir: Path = Path("database/faiss")
-    scan_directories: tuple[Path, ...] = field(
-        default_factory=lambda: (
-            Path.home() / "Downloads",
-            Path.home() / "Desktop",
-        )
-    )
+    scan_directories: tuple[Path, ...] = ()
     recursive: bool = True
     max_text_chars: int = 8_000
     max_file_bytes: int = 50 * 1024 * 1024

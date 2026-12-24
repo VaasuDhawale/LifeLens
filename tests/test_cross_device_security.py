@@ -64,11 +64,11 @@ def test_rate_limiter_enforces_window_cap():
 
 
 def test_opaque_file_id_is_deterministic_and_hides_paths():
-    path = Path("P:/New project 2/test_data/sample.txt")
+    path = Path.cwd() / "synthetic" / "sample.txt"
     fid = opaque_file_id(path)
     assert len(fid) == 24
     assert "sample" not in fid
-    assert "New project 2" not in fid
+    assert "synthetic" not in fid
     assert fid == opaque_file_id(path)
 
 

@@ -30,7 +30,7 @@ export class ApiError extends Error {
   }
 }
 
-const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim() || "";
+const configuredBaseUrl = import.meta.env.MODE === "windows" ? "" : import.meta.env.VITE_API_BASE_URL?.trim() || "";
 export const API_BASE_URL = normalizeBaseUrl(configuredBaseUrl);
 function normalizeBaseUrl(value: string) {
   if (!value || value === "/") return "";

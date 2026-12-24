@@ -28,8 +28,8 @@ The machine has **two Python installations**:
 
 | Interpreter | Version | Location |
 |---|---|---|
-| `python` (default on PATH) | 3.14.5 | `C:\Users\prana\AppData\Local\Programs\Python\Python314\python.exe` |
-| Python 3.12 | 3.12.10 | `C:\Users\prana\AppData\Local\Programs\Python\Python312\python.exe` |
+| `python` (default on PATH) | 3.14.5 | `%USERPROFILE%\AppData\Local\Programs\Python\Python314\python.exe` |
+| Python 3.12 | 3.12.10 | `%USERPROFILE%\AppData\Local\Programs\Python\Python312\python.exe` |
 
 The `python` command on `PATH` resolves to **Python 3.14.5**, which has **none** of the ML/AI packages installed. The project's ML/OCR stack (`faiss-cpu`, `torch`, `sentence-transformers`, `open_clip_torch`, `pytesseract`, `PyMuPDF`) was installed under **Python 3.12.10** only.
 
@@ -63,7 +63,7 @@ A new virtual environment was created using Python 3.12.10 **with system-site-pa
 
 ```powershell
 # From P:\New project 2
-& "C:\Users\prana\AppData\Local\Programs\Python\Python312\python.exe" -m venv .venv --system-site-packages
+& "%USERPROFILE%\AppData\Local\Programs\Python\Python312\python.exe" -m venv .venv --system-site-packages
 ```
 
 This provides an isolated, project-scoped interpreter that:
@@ -130,7 +130,7 @@ The `start_sync()` method was updated to wrap observer startup in `try/except`. 
 |---|---|
 | Interpreter | `.venv\Scripts\python.exe` |
 | Python version | 3.12.10 |
-| Base interpreter | `C:\Users\prana\AppData\Local\Programs\Python\Python312\python.exe` |
+| Base interpreter | `%USERPROFILE%\AppData\Local\Programs\Python\Python312\python.exe` |
 | Virtual environment | `P:\New project 2\.venv` |
 | System-site-packages | Yes (inherits ML/OCR stack from Python 3.12 user install) |
 
